@@ -1,62 +1,95 @@
-# Starter
+# HA Fleet manager
 
-A new app on the default app stack (ADR-0001): TanStack Start on Bun, Drizzle
-on the shared Postgres, Authentik sign-in through app-side OIDC, realtime over
-LISTEN/NOTIFY and SSE. The example domain is a list of items, each person's
-own; AGENTS.md, "Replacing the example", says how to swap in your own data.
+The web page where Fleet admins enroll, watch and update the Home Assistant
+Boxes at client Sites, at `ha-fleet.viktorbarzin.me`. The words follow the
+fleet glossary (`ha-fleet/fleet` `GLOSSARY.md`): Site, Box, Service tag,
+Enrollment, Run, Release, Connection, Move, Rotation, Request.
 
-## On Cloud
+It is two processes from one repo, on the default app stack (ADR-0001):
 
-On Cloud there are no infra steps: Cloud builds and deploys every push to
-`master`, signs people in and runs the database. [AGENTS.md](AGENTS.md) has
-the agent and code conventions; its "On Cloud" section covers working on
-this app there, and "Test locally first" lists the checks to run before a
-push.
+| process | image | does |
+|---|---|---|
+| web app | `ghcr.io/viktorbarzin/ha-fleet-manager` (`Dockerfile`) | Authentik sign-in for the `HA Fleet Admins` group; shows status, logins and History; writes one `requests` row per button |
+| worker | `ghcr.io/viktorbarzin/ha-fleet-manager-worker` (`Dockerfile.worker`) | claims one queued Request at a time, checks it again, runs `homelab fleet ...`; polls `homelab fleet status --json` every 10 minutes; tells Slack what changed |
 
-## Requirements
+The web app has no Kubernetes rights and no Vault write. It reads Vault
+`secret/ha-fleet-login/<slug>` only, for Show logins, and only for a Fleet
+admin who signed in within the last 10 minutes; each reveal is a `reveals`
+row. The worker holds the admin keys. Plan:
+`https://pages.viktorbarzin.me/shared/2026-12-09-ha-fleet-manager.html`.
 
-Bun 1.4.3 or newer (`packageManager` in `package.json`). On the devvm,
-`~/.bun/bin/bun` is 1.3.11 and comes first on PATH, so run
-`/usr/local/bin/bun` or put `/usr/local/bin` first; `bun run` scripts call
-whichever `bun` is first on PATH, and the server and `rename` refuse to start
-on an older one.
+## Pages
+
+| page | what |
+|---|---|
+| Fleet `/` | every Site from `site_status`: Service tag, Connection, VPN online and last seen, last Run, Release, HA version; Run now, Run all |
+| Site `/sites/<slug>` | status, Run now, Rotate tunnel, Move to the next Connection, Show logins, enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first) |
+| Enroll `/enroll` | slug, Service tag, Profile, Location, time zone, checked with the CLI's patterns (`src/lib/fleet.ts`) |
+| Connections `/connections` | the current and the next Connection by domain; Save connection (the API token goes on the worker's stdin, then is erased from the row), Move every Site, Promote |
+| History `/history` | every Request, newest first, with its output |
+
+## Request kinds and the commands the worker runs
+
+`src/worker/argv.ts`; flags take the `--name=value` form, and nothing goes
+through a shell.
+
+| kind | command |
+|---|---|
+| enroll | `homelab fleet add <slug> <tag> --profile=P [--location=L] --timezone=TZ --no-vaultwarden` |
+| remove | `homelab fleet remove <slug> --yes` |
+| run | `homelab fleet run <slug>` or `--all` |
+| rotate | `homelab fleet tunnel rotate <slug>` |
+| move | `homelab fleet tunnel move <slug>\|--all <domain>` |
+| save-connection | `homelab fleet connection save --domain=D --host-prefix=P --account-id=A --zone-id=Z`, token on stdin |
+| promote-connection | `homelab fleet connection promote` |
+
+After run, rotate, move, enroll and remove the worker polls status at once;
+after a Connection command it refreshes the cached `connection list --json`.
+A Request left `running` by a stopped worker fails with `worker restarted`
+when the next one starts. SIGTERM stops the claiming and waits for the
+Request in hand, so give the pod a termination grace period longer than an
+apply of the ha-fleet stack.
+
+## Environment
+
+Web app: the `tanstack_app` module's env contract (infra
+`modules/kubernetes/tanstack_app`), plus
+
+| name | default | what |
+|---|---|---|
+| `FLEET_BOOT_URL` | none | the boot server, e.g. `https://fleet-boot.viktorbarzin.me` |
+| `FLEET_READ_TOKEN` or `FLEET_READ_TOKEN_FILE` | none | the boot server's read token (GET routes only) |
+| `VAULT_ADDR` | none | Vault; unset turns Show logins off |
+| `VAULT_ROLE` | `ha-fleet-web` | the Kubernetes-auth role |
+| `VAULT_AUTH_PATH` | `kubernetes` | the auth mount |
+| `VAULT_K8S_TOKEN_FILE` | the mounted service account token | the JWT for the login |
+| `VAULT_LOGIN_PREFIX` | `ha-fleet-login` | under KV mount `secret` |
+
+Worker: `DATABASE_URL`, `DATABASE_PASSWORD_FILE` (as the web app),
+`HOMELAB_BIN` (the image sets `/usr/local/bin/homelab`), `HOMELAB_CWD` (the
+directory the CLI runs in, such as the infra checkout), `SLACK_WEBHOOK_URL`
+or `SLACK_WEBHOOK_URL_FILE` (unset sends nothing), and whatever `homelab
+fleet` needs, for example `VAULT_ADDR`, `FLEET_SSH_KEY` and `FLEET_SSH_PROXY`.
+The CLI gets the worker's environment without the `DATABASE_*`,
+`SLACK_WEBHOOK_URL*` and `HOMELAB_*` names. The image carries `tailscaled`
+for a userspace VPN node (`--tun=userspace-networking`) and `presence` with
+pymysql.
 
 ## Run locally
 
-With a Postgres you can reach (a throwaway `docker run -e
-POSTGRES_PASSWORD=dev -p 127.0.0.1:5433:5432 postgres:18` works):
+Bun 1.4.3 or newer; on the devvm put `/usr/local/bin` first on PATH. With a
+throwaway Postgres (`docker run -e POSTGRES_PASSWORD=dev -p
+127.0.0.1:5433:5432 postgres:18`):
 
 ```sh
 bun install
 export DATABASE_URL=postgres://postgres:dev@127.0.0.1:5433/postgres
-bun run build && bun run migrate          # applies drizzle/ to that database
-DEV_USER=me PORT=3100 bun run dev         # http://127.0.0.1:3100, signed in as "me"
+bun run build && bun run migrate
+DEV_USER=me PORT=3100 bun run dev          # http://127.0.0.1:3100 as a Fleet admin
+HOMELAB_BIN=src/worker/testdata/fake-homelab bun src/entrypoints/worker.ts   # needs the FAKE_* names, see the script
 ```
 
-`DEV_USER` stands in for sign-in only while `NODE_ENV` is `development` or
-`test` and no OIDC client is configured; `bun run dev` sets
-`NODE_ENV=development`. Tests: `TEST_DATABASE_URL=<admin url> bun run test`
-(each test makes and drops its own database), then `bun run test:e2e`. The
-end-to-end tests need Playwright's browser, which a fresh home directory
-lacks; install it once with `bunx playwright install chromium-headless-shell`.
-If that install fails with `ENOSPC`, the temp directory is full: set `TMPDIR`
-to a directory under `$HOME` and run it again (AGENTS.md, "Test locally
-first").
-
-## Off Cloud
-
-To run the app on the homelab cluster without Cloud, follow
-[docs/new-app.md](docs/new-app.md): the rename, the infra steps, the GitHub
-mirror and CI, in order.
-
-This template is generated. Its source of truth is `template/` in
-[viktor/app-kit](https://forgejo.viktorbarzin.me/viktor/app-kit), where it
-builds and its HTTP and Playwright tests run against the `@viktorbarzin/*`
-packages in the same commit. `scripts/export-template.ts` there refreshes
-`viktor/app-template` after the packages are published, replacing each
-`workspace:^` range with `^<published version>` and writing `bun.lock`.
-Change the template in app-kit, not in `viktor/app-template`. Until those
-packages are on Forgejo's npm registry and the export has written
-`bun.lock`, the template's own build fails at its first step with "publish
-@viktorbarzin packages first". `bunfig.toml` points the `@viktorbarzin` scope
-at that registry.
+Before a push: `bun run check && bun run build && bun run typecheck &&
+TEST_DATABASE_URL=<admin url> bun run test && TEST_DATABASE_URL=<admin url>
+bun run test:e2e`. CI runs only the lint, the typecheck and the two image
+builds. AGENTS.md has the stack's code conventions.

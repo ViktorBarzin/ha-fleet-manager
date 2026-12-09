@@ -6,8 +6,9 @@ import { Button } from "#/components/ui/button";
 import { getAccessStatus, recheckAccess } from "#/server/access.functions";
 
 /**
- * Waiting for approval. On Cloud there is nothing to wait for (the edge
- * decides who gets in), so the page sends people home.
+ * For a signed-in person who is not a Fleet admin. Nobody is approved from
+ * here: Fleet admins are the app's admins group, set in Terraform. "Check
+ * again" asks Authentik now, after someone was added there.
  */
 export const Route = createFileRoute("/pending")({
 	loader: async () => {
@@ -28,7 +29,7 @@ function PendingPage() {
 		setChecking(true);
 		const next = await recheckAccess();
 		setChecking(false);
-		setStillWaiting(!next.member);
+		setStillWaiting(!next.admin);
 		await router.invalidate();
 	}
 
@@ -44,7 +45,7 @@ function PendingPage() {
 						<a href={status.signInUrl}>Sign in</a>
 					</Button>
 				</>
-			) : status.member ? (
+			) : status.admin ? (
 				<>
 					<p data-testid="access-granted">
 						You have access, {status.username}.
@@ -56,18 +57,13 @@ function PendingPage() {
 			) : (
 				<>
 					<p data-testid="access-pending">
-						You are signed in as <strong>{status.username}</strong>. Your
-						request to use {app.displayName} is waiting for an admin to approve
-						it.
+						You are signed in as <strong>{status.username}</strong>. Only Fleet
+						admins use {app.displayName}. Ask Viktor to add you to the
+						{app.adminsGroup} group.
 					</p>
-					{status.requestedAt ? (
-						<p className="text-sm text-muted-foreground">
-							Requested {new Date(status.requestedAt).toLocaleString()}
-						</p>
-					) : null}
 					{stillWaiting ? (
 						<output className="text-sm text-muted-foreground">
-							Not approved yet.
+							Not a Fleet admin yet.
 						</output>
 					) : null}
 					<div className="flex gap-3">

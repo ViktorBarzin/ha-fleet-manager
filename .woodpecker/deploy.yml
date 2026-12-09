@@ -23,5 +23,5 @@ steps:
       # A block scalar: Woodpecker substitutes ${IMAGE_TAG} before parsing,
       # and on a push it is empty, which would break a plain scalar's YAML.
       - |
-        kubectl -n starter set image deployment/starter migrate=ghcr.io/viktorbarzin/starter:${IMAGE_TAG} starter=ghcr.io/viktorbarzin/starter:${IMAGE_TAG}
-        kubectl -n starter rollout status deployment/starter --timeout=300s
+        kubectl -n ha-fleet set image deployment/ha-fleet migrate=ghcr.io/viktorbarzin/ha-fleet-manager:${IMAGE_TAG} ha-fleet=ghcr.io/viktorbarzin/ha-fleet-manager:${IMAGE_TAG}
+        kubectl -n ha-fleet rollout status deployment/ha-fleet --timeout=300s

@@ -1,9 +1,8 @@
 /**
  * The built server over HTTP (`bun run build` first) with a real Postgres
  * (TEST_DATABASE_URL) and the mock Authentik from @viktorbarzin/auth/testing:
- * health and metrics ports, the auth wall, CSRF, the sign-in flow, request +
- * approve, the guest retry, and a prompt exit on SIGTERM. The full approval
- * through the admin page runs in e2e/auth.spec.ts.
+ * health and metrics ports, the auth wall, CSRF, the sign-in flow, the
+ * Fleet admin check, the guest retry, and a prompt exit on SIGTERM.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
@@ -136,12 +135,12 @@ describe.skipIf(!ready)("the built server", () => {
 		}
 	});
 
-	test("/api/items is 401 without a session, and a forged forward-auth header changes nothing", async () => {
+	test("/api/sites is 401 without a session, and a forged forward-auth header changes nothing", async () => {
 		for (const headers of [{}, { "x-authentik-username": "admin" }] as Record<
 			string,
 			string
 		>[]) {
-			const res = await get("/api/items", null, headers);
+			const res = await get("/api/sites", null, headers);
 			expect(res.status).toBe(401);
 			expect((await res.json()).error.code).toBe("unauthorized");
 		}
@@ -160,7 +159,7 @@ describe.skipIf(!ready)("the built server", () => {
 		for (const path of [
 			"/pending",
 			"/healthz",
-			"/api/items",
+			"/api/sites",
 			"/api/auth/finish?return=/",
 		]) {
 			const res = await get(path, null);
@@ -172,7 +171,7 @@ describe.skipIf(!ready)("the built server", () => {
 	});
 
 	test("a cross-origin POST is refused before it reaches a handler", async () => {
-		for (const path of ["/_serverFn/anything", "/api/items"]) {
+		for (const path of ["/_serverFn/anything", "/api/sites"]) {
 			const res = await fetch(`${server.origin}${path}`, {
 				method: "POST",
 				headers: {
@@ -185,9 +184,9 @@ describe.skipIf(!ready)("the built server", () => {
 		}
 	});
 
-	test("a member signs in and gets a __Host- session cookie", async () => {
-		mock.addUser({ username: "member@example.com", groups: [app.usersGroup] });
-		const { jar, hops, response } = await signIn("member@example.com");
+	test("a Fleet admin signs in, gets a __Host- session cookie and reads /api/sites", async () => {
+		mock.addUser({ username: "admin@example.com", groups: [app.adminsGroup] });
+		const { jar, hops, response } = await signIn("admin@example.com");
 		expect(hops.at(-1)?.url).toBe(`${server.origin}/`);
 		expect(response.status).toBe(200);
 		const session = jar.raw.find((c) =>
@@ -195,77 +194,73 @@ describe.skipIf(!ready)("the built server", () => {
 		);
 		expect(session?.toLowerCase()).toContain("httponly");
 		expect(session?.toLowerCase()).not.toContain("domain=");
-		expect(await response.text()).toContain("member@example.com");
-		const items = await get("/api/items", jar);
-		expect(items.status).toBe(200);
-		expect(await items.json()).toEqual({ items: [] });
+		expect(await response.text()).toContain("admin@example.com");
+		const sites = await get("/api/sites", jar);
+		expect(sites.status).toBe(200);
+		expect(await sites.json()).toEqual({ sites: [] });
 	});
 
-	test("a non-member gets 403 access_pending and an access request; approval lets them in", async () => {
+	test("a member of the users group alone is no Fleet admin: /pending and 403", async () => {
+		mock.addUser({ username: "member@example.com", groups: [app.usersGroup] });
+		const { jar, hops, response } = await signIn("member@example.com");
+		expect(hops.at(-1)?.url).toBe(`${server.origin}/pending`);
+		expect(await response.text()).toContain('data-testid="access-pending"');
+		const res = await get("/api/sites", jar);
+		expect(res.status).toBe(403);
+		expect((await res.json()).error.code).toBe("forbidden");
+	});
+
+	test("someone in no group gets 403 access_pending; once in the admins group they get in", async () => {
 		const user = mock.addUser({ username: "stranger@example.com", groups: [] });
 		const { jar, hops } = await signIn("stranger@example.com");
 		expect(hops.at(-1)?.url).toBe(`${server.origin}/pending`);
-		const res = await get("/api/items", jar);
+		const res = await get("/api/sites", jar);
 		expect(res.status).toBe(403);
 		expect((await res.json()).error.code).toBe("access_pending");
-		const rows =
-			await database.client`select status from access_requests where sub = ${user.uid}`;
-		expect(rows).toEqual([{ status: "pending" }]);
 
-		// An admin approves (here at the provider; e2e/auth.spec.ts goes through
-		// the admin page). The next re-check lets the person in.
-		user.groups.push(app.usersGroup);
+		// Fleet admins are added in Terraform (the admins group), never in the app.
+		user.groups.push(app.adminsGroup);
 		await database.client`update member_checks set checked_at = now() - interval '16 minutes' where sub = ${user.uid}`;
-		expect((await get("/api/items", jar)).status).toBe(200);
+		expect((await get("/api/sites", jar)).status).toBe(200);
 	});
 
-	test("the admin page is for the admins group, with a link to access requests", async () => {
-		mock.addUser({ username: "chief@example.com", groups: [app.adminsGroup] });
-		const admin = await signIn(
-			"chief@example.com",
-			"/api/auth/start?return=%2Fadmin",
-		);
-		expect(admin.hops.at(-1)?.url).toBe(`${server.origin}/admin`);
-		const html = await admin.response.text();
-		expect(html).toContain('data-testid="admin-home"');
-		expect(html).toContain('href="/admin/requests"');
-		mock.addUser({ username: "worker@example.com", groups: [app.usersGroup] });
-		const member = await signIn(
-			"worker@example.com",
-			"/api/auth/start?return=%2Fadmin",
-		);
-		const refused = await member.response.text();
-		expect(refused).toContain("admins only");
-		expect(refused).not.toContain('data-testid="admin-home"');
+	test("a Fleet admin removed from the group is refused within a minute", async () => {
+		const user = mock.addUser({
+			username: "former@example.com",
+			groups: [app.adminsGroup],
+		});
+		const { jar } = await signIn("former@example.com");
+		expect((await get("/api/sites", jar)).status).toBe(200);
+		user.groups.splice(0, user.groups.length, app.usersGroup);
+		await database.client`update member_checks set checked_at = now() - interval '2 minutes' where sub = ${user.uid}`;
+		const res = await get("/api/sites", jar);
+		expect(res.status).toBe(403);
+		expect((await res.json()).error.code).toBe("forbidden");
 	});
 
-	test("bearer tokens work for /api/items, and a bad one does not fall back to the cookie", async () => {
+	test("bearer tokens work for /api/sites, and a bad one does not fall back to the cookie", async () => {
 		const user = mock.addUser({
 			username: "cli@example.com",
-			groups: [app.usersGroup],
+			groups: [app.adminsGroup],
 		});
 		const token = await mock.mintAccessToken({
 			sub: user.uid,
 			preferred_username: user.username,
 			groups: user.groups,
 		});
-		const ok = await get("/api/items?limit=5", null, {
+		const ok = await get("/api/sites", null, {
 			authorization: `Bearer ${token}`,
 		});
 		expect(ok.status).toBe(200);
-		const bad = await get("/api/items?limit=0", null, {
-			authorization: `Bearer ${token}`,
-		});
-		expect(bad.status).toBe(422);
 		const { jar } = await signIn("cli@example.com");
 		expect(
-			(await get("/api/items", jar, { authorization: "Bearer not-a-jwt" }))
+			(await get("/api/sites", jar, { authorization: "Bearer not-a-jwt" }))
 				.status,
 		).toBe(401);
 	});
 
 	test("the anonymous guest gets prompt=login once", async () => {
-		mock.addUser({ username: "real@example.com", groups: [app.usersGroup] });
+		mock.addUser({ username: "real@example.com", groups: [app.adminsGroup] });
 		mock.session = "guest";
 		mock.loginAs = "real@example.com";
 		mock.authorizations.length = 0;
@@ -308,7 +303,7 @@ describe.skipIf(!ready)("the built server", () => {
 	test("SIGTERM exits 0 within the drain window, even with an SSE stream open", async () => {
 		mock.addUser({
 			username: "streamer@example.com",
-			groups: [app.usersGroup],
+			groups: [app.adminsGroup],
 		});
 		const { jar } = await signIn("streamer@example.com");
 		const controller = new AbortController();

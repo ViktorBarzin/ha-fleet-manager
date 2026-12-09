@@ -4,7 +4,7 @@ The ordered steps to run this app on the homelab cluster without Cloud. On
 Cloud, `cloud new` does the repo and the deploy, and none of these steps
 apply: see AGENTS.md, "On Cloud".
 
-Below, `starter` stands for the new app's slug (a DNS label) and `Starter` for
+Below, `ha-fleet` stands for the new app's slug (a DNS label) and `HA Fleet` for
 its display name; step 2 replaces both everywhere, this file included. Where
 the slug has dashes, the database name and role use underscores (`my-app`
 becomes `my_app`), and step 2 writes those too.
@@ -30,31 +30,31 @@ becomes `my_app`), and step 2 writes those too.
    `README.md`, this file and `bun.lock`. It runs once: it then deletes
    `scripts/rename.ts`, its test and the `rename` script. Commit the result.
 
-3. **Vault.** Seed `secret/starter` with:
+3. **Vault.** Seed `secret/ha-fleet` with:
    - `better_auth_secret`: 32+ random bytes, e.g. `openssl rand -base64 48`
-   - `oidc_client_id`: `starter`
+   - `oidc_client_id`: `ha-fleet`
    - `oidc_client_secret`: 64+ random characters
 
-   `vault kv put` creates `secret/starter`; `vault kv patch` adds or replaces
+   `vault kv put` creates `secret/ha-fleet`; `vault kv patch` adds or replaces
    keys in it once it exists:
 
    ```sh
-   vault kv put secret/starter \
+   vault kv put secret/ha-fleet \
      better_auth_secret="$(openssl rand -base64 48)" \
-     oidc_client_id=starter \
+     oidc_client_id=ha-fleet \
      oidc_client_secret="$(openssl rand -hex 48)"
-   vault kv patch secret/starter oidc_client_secret="$(openssl rand -hex 48)"  # later, to rotate one key
+   vault kv patch secret/ha-fleet oidc_client_secret="$(openssl rand -hex 48)"  # later, to rotate one key
    ```
 
 4. **Database.** In infra (details in its `docs/agents/new-app.md`), add one
    entry to each map:
-   - `stacks/dbaas/modules/dbaas/app_databases.tf`: `starter = {}` in
+   - `stacks/dbaas/modules/dbaas/app_databases.tf`: `ha_fleet = {}` in
      `local.app_databases` (database and owner role).
    - `stacks/vault/app_db_roles.tf`: in `pg_app_roles`,
 
      ```hcl
-     starter = {
-       username          = "starter"
+     ha-fleet = {
+       username          = "ha_fleet"
        rotation_schedule = "0 10 * * WED"
        rotation_window   = 3600
      }
@@ -63,7 +63,7 @@ becomes `my_app`), and step 2 writes those too.
      A new role rotates once when it is created, which is harmless before the
      app has data.
 
-5. **Stack.** Create `infra/stacks/starter/` with `terragrunt.hcl` and
+5. **Stack.** Create `infra/stacks/ha-fleet/` with `terragrunt.hcl` and
    `authentik.tf` copied from `stacks/tasks` (the `authentik` provider block
    with the token from `secret/authentik` `tf_api_token`, and the
    `data "authentik_user" "viktor"` lookup), and a `main.tf` with one call to
@@ -82,10 +82,10 @@ becomes `my_app`), and step 2 writes those too.
 
    module "app" {
      source          = "../../modules/kubernetes/tanstack_app"
-     name            = "starter"
-     display_name    = "Starter"
+     name            = "ha-fleet"
+     display_name    = "HA Fleet"
      tier            = local.tiers.aux
-     image           = "ghcr.io/viktorbarzin/starter"
+     image           = "ghcr.io/viktorbarzin/ha-fleet-manager"
      image_tag       = var.image_tag
      postgresql_host = var.postgresql_host
      tls_secret_name = var.tls_secret_name
@@ -107,11 +107,11 @@ becomes `my_app`), and step 2 writes those too.
    this repo:
 
    ```sh
-   scripts/offinfra-onboard starter --clone <path-to-clone> --visibility public \
-     --namespace starter --deploy "starter=migrate,starter" --keep-workflows
+   scripts/offinfra-onboard ha-fleet --clone <path-to-clone> --visibility public \
+     --namespace ha-fleet --deploy "ha-fleet=migrate,ha-fleet" --keep-workflows
    ```
 
-   It creates the public GitHub repo `ViktorBarzin/starter`, the Forgejo push
+   It creates the public GitHub repo `ViktorBarzin/ha-fleet`, the Forgejo push
    mirror to it (`sync_on_commit`), the `WOODPECKER_TOKEN`,
    `FORGEJO_GIT_TOKEN` and `SLACK_WEBHOOK` secrets, the Woodpecker
    registration and the `WOODPECKER_REPO_ID` repo variable that `build.yml`
@@ -125,17 +125,17 @@ becomes `my_app`), and step 2 writes those too.
    FJ_TOKEN=$(sed -n 's#^https://viktor:\([^@]*\)@.*#\1#p' ~/.git-credentials | head -1)
    fj() { curl -sf --resolve forgejo.viktorbarzin.me:443:10.0.20.203 \
      -H "Authorization: token $FJ_TOKEN" -H 'Content-Type: application/json' "$@"; }
-   fj -X PUT https://forgejo.viktorbarzin.me/api/v1/repos/viktor/starter/collaborators/renovate-bot \
+   fj -X PUT https://forgejo.viktorbarzin.me/api/v1/repos/viktor/ha-fleet/collaborators/renovate-bot \
      -d '{"permission":"write"}'
-   fj -X PATCH https://forgejo.viktorbarzin.me/api/v1/repos/viktor/starter \
+   fj -X PATCH https://forgejo.viktorbarzin.me/api/v1/repos/viktor/ha-fleet \
      -d '{"has_pull_requests":true,"allow_fast_forward_only_merge":true}'
    ```
 
-   Then add `{ repository: 'viktor/starter', baseBranchPatterns: ['master'] }`
+   Then add `{ repository: 'viktor/ha-fleet', baseBranchPatterns: ['master'] }`
    to `repositories` in infra `stacks/renovate/files/config-apps.js`.
 
 8. **Push** to `master` on Forgejo. The mirror carries it to GitHub, Actions
-   tests and builds `ghcr.io/viktorbarzin/starter`, and Woodpecker sets the
+   tests and builds `ghcr.io/viktorbarzin/ha-fleet-manager`, and Woodpecker sets the
    image on the `migrate` init container and the app container.
 
 9. **Telemetry** (on by default; skip to opt out, or set
@@ -144,9 +144,9 @@ becomes `my_app`), and step 2 writes those too.
    `SENTRY_DSN` and `SENTRY_BROWSER_DSN` on its first apply (AGENTS.md,
    "Error reports and logs need no setup"). For product events, follow the
    infra runbook `docs/runbooks/product-analytics.md`, "Add an Instrumented
-   app": a write key in `secret/rybbit` `write_keys` and `starter` in
+   app": a write key in `secret/rybbit` `write_keys` and `ha-fleet` in
    `local.analytics_apps` of `stacks/rybbit/event_pipeline.tf`. Copy the
-   key into `secret/starter` as `telemetry_write_key`, and add to the
+   key into `secret/ha-fleet` as `telemetry_write_key`, and add to the
    `module "app"` block:
 
    ```hcl
@@ -157,7 +157,7 @@ becomes `my_app`), and step 2 writes those too.
 
    The other settings have defaults (AGENTS.md, "Telemetry and logs").
 
-10. **Check it live**: `homelab deploy wait starter/starter`, then sign in at
-    `https://starter.viktorbarzin.me`. As the seeded member and admin you see
+10. **Check it live**: `homelab deploy wait ha-fleet/ha-fleet`, then sign in at
+    `https://ha-fleet.viktorbarzin.me`. As the seeded member and admin you see
     the list straight away; other people request access and you approve them
     at `/admin/requests`.

@@ -1,0 +1,158 @@
+import { useMutation } from "@tanstack/react-query";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
+import { type FormEvent, useState } from "react";
+
+import { ErrorNote, Field, Section } from "#/components/fleet";
+import { Button } from "#/components/ui/button";
+import { Input } from "#/components/ui/input";
+import {
+	DEFAULT_TIMEZONE,
+	type EnrollInput,
+	enrollInput,
+	MAX_LOCATION,
+} from "#/lib/fleet";
+import { enrollSite } from "#/server/fleet.functions";
+
+/**
+ * Enroll a Box for a Site: allow-list its Service tag so it installs itself
+ * on its next USB boot. The install window is 30 days.
+ */
+export const Route = createFileRoute("/_fleet/enroll")({
+	component: EnrollPage,
+});
+
+type Form = Record<keyof EnrollInput, string>;
+const EMPTY: Form = {
+	slug: "",
+	service_tag: "",
+	profile: "",
+	location: "",
+	timezone: DEFAULT_TIMEZONE,
+};
+
+function EnrollPage() {
+	const [form, setForm] = useState<Form>(EMPTY);
+	const [errors, setErrors] = useState<Partial<Record<keyof Form, string>>>({});
+	const enroll = useMutation({
+		mutationFn: (data: EnrollInput) =>
+			enrollSite({ data, headers: { [CLIENT_ID_HEADER]: clientId() } }),
+		onSuccess: () => setForm(EMPTY),
+	});
+
+	function set(field: keyof Form, value: string) {
+		setForm((old) => ({ ...old, [field]: value }));
+		setErrors((old) => ({ ...old, [field]: undefined }));
+	}
+
+	function submit(event: FormEvent) {
+		event.preventDefault();
+		const parsed = enrollInput.safeParse(form);
+		if (!parsed.success) {
+			const next: Partial<Record<keyof Form, string>> = {};
+			for (const issue of parsed.error.issues) {
+				const field = issue.path[0] as keyof Form;
+				next[field] ??= issue.message;
+			}
+			setErrors(next);
+			return;
+		}
+		enroll.mutate(parsed.data);
+	}
+
+	return (
+		<main className="flex max-w-xl flex-col gap-4">
+			<Section title="Enroll a Box">
+				<p className="text-sm text-muted-foreground">
+					The Box installs itself on its next USB boot, within 30 days. Its HA
+					admin login and Installer login appear on the Site page once the
+					enrollment ran.
+				</p>
+				<form className="flex flex-col gap-3" onSubmit={submit} noValidate>
+					<Field
+						id="slug"
+						label="Site"
+						hint="A short neutral code, never the client's name: a-z, 0-9 and -."
+						error={errors.slug}
+					>
+						<Input
+							id="slug"
+							value={form.slug}
+							placeholder="site-1"
+							onChange={(e) => set("slug", e.target.value)}
+							aria-invalid={Boolean(errors.slug)}
+						/>
+					</Field>
+					<Field
+						id="service_tag"
+						label="Service tag"
+						hint="The serial on the Box's label, 5 to 20 letters and digits."
+						error={errors.service_tag}
+					>
+						<Input
+							id="service_tag"
+							value={form.service_tag}
+							placeholder="ABC1234"
+							onChange={(e) => set("service_tag", e.target.value)}
+							aria-invalid={Boolean(errors.service_tag)}
+						/>
+					</Field>
+					<Field
+						id="profile"
+						label="Profile"
+						hint="The kind of hardware: a file under profiles/ in the fleet repo."
+						error={errors.profile}
+					>
+						<Input
+							id="profile"
+							value={form.profile}
+							placeholder="wyse-5070"
+							onChange={(e) => set("profile", e.target.value)}
+							aria-invalid={Boolean(errors.profile)}
+						/>
+					</Field>
+					<Field
+						id="location"
+						label="Location"
+						hint={`Where the Site is; private. At most ${MAX_LOCATION} characters.`}
+						error={errors.location}
+					>
+						<textarea
+							id="location"
+							value={form.location}
+							maxLength={MAX_LOCATION}
+							rows={2}
+							onChange={(e) => set("location", e.target.value)}
+							className="rounded-md border border-input bg-transparent px-3 py-1.5 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+						/>
+					</Field>
+					<Field id="timezone" label="Time zone" error={errors.timezone}>
+						<Input
+							id="timezone"
+							value={form.timezone}
+							onChange={(e) => set("timezone", e.target.value)}
+							aria-invalid={Boolean(errors.timezone)}
+						/>
+					</Field>
+					<Button
+						type="submit"
+						className="self-start"
+						disabled={enroll.isPending}
+					>
+						Enroll
+					</Button>
+				</form>
+				{enroll.isSuccess ? (
+					<output className="text-sm" data-testid="enroll-queued">
+						Enrollment queued. Follow it in{" "}
+						<Link to="/history" className="underline">
+							History
+						</Link>
+						.
+					</output>
+				) : null}
+				<ErrorNote error={enroll.error} />
+			</Section>
+		</main>
+	);
+}

@@ -292,3 +292,69 @@ export function authConfig(db: () => AuthDb): AppAuthConfig {
 		devUser: isDevOrTest() ? env("DEV_USER") : null,
 	};
 }
+
+/** The boot server (viktor/fleet-boot) and its token for the GET routes. */
+export interface BootSettings {
+	/** FLEET_BOOT_URL, e.g. https://fleet-boot.viktorbarzin.me */
+	url: string;
+	/** FLEET_READ_TOKEN (or FLEET_READ_TOKEN_FILE). */
+	readToken: string;
+}
+
+/** Null when FLEET_BOOT_URL or the read token is unset: no enrollment events. */
+export function bootSettings(): BootSettings | null {
+	const url = env("FLEET_BOOT_URL");
+	const readToken = secret("FLEET_READ_TOKEN");
+	if (url === null || readToken === null) return null;
+	return { url: url.replace(/\/+$/, ""), readToken };
+}
+
+/** Vault, through the pod's Kubernetes service account (Show logins). */
+export interface VaultSettings {
+	/** VAULT_ADDR */
+	addr: string;
+	/** VAULT_ROLE, default ha-fleet-web. */
+	role: string;
+	/** VAULT_AUTH_PATH, the Kubernetes auth mount; default kubernetes. */
+	authPath: string;
+	/** VAULT_K8S_TOKEN_FILE, default the mounted service account token. */
+	tokenFile: string;
+	/** VAULT_LOGIN_PREFIX, default ha-fleet-login (under the KV mount `secret`). */
+	loginPrefix: string;
+}
+
+/** Null when VAULT_ADDR is unset: Show logins says so. */
+export function vaultSettings(): VaultSettings | null {
+	const addr = env("VAULT_ADDR");
+	if (addr === null) return null;
+	return {
+		addr: addr.replace(/\/+$/, ""),
+		role: env("VAULT_ROLE") ?? "ha-fleet-web",
+		authPath: env("VAULT_AUTH_PATH") ?? "kubernetes",
+		tokenFile:
+			env("VAULT_K8S_TOKEN_FILE") ??
+			"/var/run/secrets/kubernetes.io/serviceaccount/token",
+		loginPrefix: env("VAULT_LOGIN_PREFIX") ?? "ha-fleet-login",
+	};
+}
+
+/** The worker process (src/entrypoints/worker.ts). */
+export interface WorkerSettings {
+	/** HOMELAB_BIN, default `homelab` on PATH. */
+	homelabBin: string;
+	/** HOMELAB_CWD: where the CLI runs (the infra checkout); unset keeps the worker's. */
+	homelabCwd: string | null;
+	/** SLACK_WEBHOOK_URL (or SLACK_WEBHOOK_URL_FILE); null sends nothing. */
+	slackWebhookUrl: string | null;
+	/** The whole environment, for the CLI (the worker strips its own names). */
+	env: Record<string, string | undefined>;
+}
+
+export function workerSettings(): WorkerSettings {
+	return {
+		homelabBin: env("HOMELAB_BIN") ?? "homelab",
+		homelabCwd: env("HOMELAB_CWD"),
+		slackWebhookUrl: secret("SLACK_WEBHOOK_URL"),
+		env: { ...runtimeEnv },
+	};
+}

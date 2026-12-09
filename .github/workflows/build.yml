@@ -2,9 +2,10 @@ name: Build and Push
 
 # Off-infra build (infra ADR-0002; default stack in ADR-0001). One
 # GitHub-hosted job lints, type-checks, builds and pushes the image to GHCR.
-# On master the image also gets `latest`, the repo gets its next vX.Y.Z tag
+# On master the images also get `latest`, the repo gets its next vX.Y.Z tag
 # (svu), and the build signals the Woodpecker deploy pipeline, which rolls
-# Deployment `starter`.
+# Deployment `ha-fleet`. Two images: the web app (Dockerfile) and the worker
+# (Dockerfile.worker).
 #
 # The unit, HTTP and e2e tests do not run here: a private repo spends the
 # account's 2,000 monthly Actions minutes, and they ran out in October 2026.
@@ -174,12 +175,12 @@ jobs:
           FORGEJO_GIT_TOKEN: ${{ secrets.FORGEJO_GIT_TOKEN }}
           # <owner>/<repo> on Forgejo, set by offinfra-onboard: viktor/<app>,
           # or the account of the person who owns the app.
-          FORGEJO_REPO: ${{ vars.FORGEJO_REPO || 'viktor/starter' }}
+          FORGEJO_REPO: ${{ vars.FORGEJO_REPO || 'viktor/ha-fleet-manager' }}
           NEXT: ${{ steps.svu.outputs.next }}
         run: |
           set +e
           git config user.email "ci@viktorbarzin.me"
-          git config user.name "starter-ci"
+          git config user.name "ha-fleet-ci"
           git tag "$NEXT" 2>/dev/null
           git push "https://${FORGEJO_REPO%%/*}:${FORGEJO_GIT_TOKEN}@forgejo.viktorbarzin.me/${FORGEJO_REPO}.git" "$NEXT" && echo "pushed tag $NEXT to forgejo" || echo "tag push failed (non-blocking)"
           exit 0
@@ -203,16 +204,39 @@ jobs:
           build-args: |
             SERVICE_VERSION=${{ steps.meta.outputs.sha }}
           tags: |
-            ghcr.io/viktorbarzin/starter:${{ steps.meta.outputs.sha }}
-            ghcr.io/viktorbarzin/starter:latest
-          cache-from: type=gha,scope=starter
-          cache-to: type=gha,mode=max,scope=starter
+            ghcr.io/viktorbarzin/ha-fleet-manager:${{ steps.meta.outputs.sha }}
+            ghcr.io/viktorbarzin/ha-fleet-manager:latest
+          cache-from: type=gha,scope=ha-fleet-manager
+          cache-to: type=gha,mode=max,scope=ha-fleet-manager
+      # The worker (src/worker) runs from its own image on infra's CI image,
+      # with homelab, Tailscale and presence (Dockerfile.worker). Same tag.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile.worker
+          push: true
+          platforms: linux/amd64
+          provenance: false
+          build-args: |
+            SERVICE_VERSION=${{ steps.meta.outputs.sha }}
+          tags: |
+            ghcr.io/viktorbarzin/ha-fleet-manager-worker:${{ steps.meta.outputs.sha }}
+            ghcr.io/viktorbarzin/ha-fleet-manager-worker:latest
+          cache-from: type=gha,scope=ha-fleet-manager-worker
+          cache-to: type=gha,mode=max,scope=ha-fleet-manager-worker
       # Keep the newest ~10 versions on ghcr (latest rides the newest one).
       - name: ghcr retention (keep 10)
         uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
         continue-on-error: true
         with:
-          package-name: starter
+          package-name: ha-fleet-manager
+          package-type: container
+          min-versions-to-keep: 10
+      - name: ghcr retention, worker (keep 10)
+        uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
+        continue-on-error: true
+        with:
+          package-name: ha-fleet-manager-worker
           package-type: container
           min-versions-to-keep: 10
       # Signal Woodpecker (the GitHub mirror's registration) to run
@@ -241,5 +265,5 @@ jobs:
       - name: Slack notify
         run: |
           curl -sf -X POST -H 'Content-Type: application/json' \
-            -d "{\"text\":\":rotating_light: starter build FAILED: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}" \
+            -d "{\"text\":\":rotating_light: ha-fleet build FAILED: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}" \
             "${{ secrets.SLACK_WEBHOOK }}" || true

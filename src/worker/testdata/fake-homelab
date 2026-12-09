@@ -1,0 +1,30 @@
+#!/bin/sh
+# A stand-in for the `homelab` binary in the worker tests (worker.test.ts).
+# Each call appends its arguments as one line to $FAKE_LOG; `connection save`
+# appends what it read on stdin to $FAKE_STDIN. Answers:
+#   fleet status --json           prints $FAKE_STATUS (a file)
+#   fleet connection list --json  prints $FAKE_CONNECTIONS (a file)
+#   a verb named in $FAKE_FAIL    fails with a reason on stderr, exit 1
+#   a verb named in $FAKE_SLOW    takes $FAKE_SLEEP seconds first
+#   anything else                 a line on stdout and one on stderr, exit 0
+printf '%s\n' "$*" >> "$FAKE_LOG"
+case "$2 $3 $4" in
+  "status --json "*) cat "$FAKE_STATUS"; exit 0 ;;
+  "connection list --json") cat "$FAKE_CONNECTIONS"; exit 0 ;;
+esac
+verb=$2
+[ "$2" = tunnel ] && verb=$3
+[ "$2" = connection ] && verb=$3
+if [ "$2 $3" = "connection save" ]; then
+  cat >> "$FAKE_STDIN"
+fi
+if [ -n "$FAKE_SLOW" ] && [ "$verb" = "$FAKE_SLOW" ]; then
+  sleep "$FAKE_SLEEP"
+fi
+if [ -n "$FAKE_FAIL" ] && [ "$verb" = "$FAKE_FAIL" ]; then
+  echo "homelab fleet: $verb failed on purpose" >&2
+  exit 1
+fi
+echo "did $*"
+echo "homelab fleet: progress" >&2
+exit 0

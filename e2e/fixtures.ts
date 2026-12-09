@@ -45,3 +45,47 @@ export async function signedInPage(
 	await page.goto(`/api/auth/start?return=${encodeURIComponent(path)}`);
 	return page;
 }
+
+export interface SeedSite {
+	slug: string;
+	online?: boolean;
+	result?: "ok" | "failed" | "unknown";
+}
+
+/** A Site's status row, as the worker writes it after a poll. */
+export async function seedSite({
+	slug,
+	online = true,
+	result = "ok",
+}: SeedSite): Promise<void> {
+	await call("/site", {
+		payload: {
+			slug,
+			serial: "ABC1234",
+			hostname: `fleet-${slug}.example.com`,
+			connection: "example.com",
+			online,
+			last_seen: new Date(Date.now() - 5 * 60_000).toISOString(),
+			run: {
+				result,
+				rc: result === "ok" ? 0 : 2,
+				finished_at: new Date(Date.now() - 20 * 60_000).toISOString(),
+				release: "4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d",
+				ha_version: "2026.12.1",
+			},
+			error: null,
+		},
+	});
+}
+
+export interface StoredRequest {
+	kind: string;
+	slug: string | null;
+	args: Record<string, string>;
+	requested_by: string;
+	state: string;
+}
+
+export async function storedRequests(): Promise<StoredRequest[]> {
+	return ((await call("/requests")) as { requests: StoredRequest[] }).requests;
+}

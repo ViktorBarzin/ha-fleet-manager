@@ -9,20 +9,22 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as IndexRouteImport } from './routes/index'
+import { Route as FleetRouteImport } from './routes/_fleet'
 import { Route as HealthzRouteImport } from './routes/healthz'
 import { Route as PendingRouteImport } from './routes/pending'
-import { Route as AdminIndexRouteImport } from './routes/admin/index'
-import { Route as AdminRequestsRouteImport } from './routes/admin/requests'
+import { Route as FleetIndexRouteImport } from './routes/_fleet/index'
+import { Route as FleetConnectionsRouteImport } from './routes/_fleet/connections'
+import { Route as FleetEnrollRouteImport } from './routes/_fleet/enroll'
+import { Route as FleetHistoryRouteImport } from './routes/_fleet/history'
 import { Route as ApiEventsRouteImport } from './routes/api/events'
-import { Route as ApiItemsRouteImport } from './routes/api/items'
+import { Route as ApiSitesRouteImport } from './routes/api/sites'
+import { Route as FleetSitesSlugRouteImport } from './routes/_fleet/sites/$slug'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiAuthFinishRouteImport } from './routes/api/auth/finish'
 import { Route as ApiAuthStartRouteImport } from './routes/api/auth/start'
 
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const FleetRoute = FleetRouteImport.update({
+  id: '/_fleet',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HealthzRoute = HealthzRouteImport.update({
@@ -35,25 +37,40 @@ const PendingRoute = PendingRouteImport.update({
   path: '/pending',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AdminIndexRoute = AdminIndexRouteImport.update({
-  id: '/admin/',
-  path: '/admin/',
-  getParentRoute: () => rootRouteImport,
+const FleetIndexRoute = FleetIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => FleetRoute,
 } as any)
-const AdminRequestsRoute = AdminRequestsRouteImport.update({
-  id: '/admin/requests',
-  path: '/admin/requests',
-  getParentRoute: () => rootRouteImport,
+const FleetConnectionsRoute = FleetConnectionsRouteImport.update({
+  id: '/connections',
+  path: '/connections',
+  getParentRoute: () => FleetRoute,
+} as any)
+const FleetEnrollRoute = FleetEnrollRouteImport.update({
+  id: '/enroll',
+  path: '/enroll',
+  getParentRoute: () => FleetRoute,
+} as any)
+const FleetHistoryRoute = FleetHistoryRouteImport.update({
+  id: '/history',
+  path: '/history',
+  getParentRoute: () => FleetRoute,
 } as any)
 const ApiEventsRoute = ApiEventsRouteImport.update({
   id: '/api/events',
   path: '/api/events',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiItemsRoute = ApiItemsRouteImport.update({
-  id: '/api/items',
-  path: '/api/items',
+const ApiSitesRoute = ApiSitesRouteImport.update({
+  id: '/api/sites',
+  path: '/api/sites',
   getParentRoute: () => rootRouteImport,
+} as any)
+const FleetSitesSlugRoute = FleetSitesSlugRouteImport.update({
+  id: '/sites/$slug',
+  path: '/sites/$slug',
+  getParentRoute: () => FleetRoute,
 } as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
@@ -72,38 +89,45 @@ const ApiAuthStartRoute = ApiAuthStartRouteImport.update({
 } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof IndexRoute
+  '/': typeof FleetIndexRoute
   '/healthz': typeof HealthzRoute
   '/pending': typeof PendingRoute
-  '/admin/requests': typeof AdminRequestsRoute
+  '/connections': typeof FleetConnectionsRoute
+  '/enroll': typeof FleetEnrollRoute
+  '/history': typeof FleetHistoryRoute
   '/api/events': typeof ApiEventsRoute
-  '/api/items': typeof ApiItemsRoute
-  '/admin/': typeof AdminIndexRoute
+  '/api/sites': typeof ApiSitesRoute
+  '/sites/$slug': typeof FleetSitesSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/auth/finish': typeof ApiAuthFinishRoute
   '/api/auth/start': typeof ApiAuthStartRoute
 }
 export interface FileRoutesByTo {
-  '/': typeof IndexRoute
   '/healthz': typeof HealthzRoute
   '/pending': typeof PendingRoute
-  '/admin/requests': typeof AdminRequestsRoute
+  '/connections': typeof FleetConnectionsRoute
+  '/enroll': typeof FleetEnrollRoute
+  '/history': typeof FleetHistoryRoute
   '/api/events': typeof ApiEventsRoute
-  '/api/items': typeof ApiItemsRoute
-  '/admin': typeof AdminIndexRoute
+  '/api/sites': typeof ApiSitesRoute
+  '/': typeof FleetIndexRoute
+  '/sites/$slug': typeof FleetSitesSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/auth/finish': typeof ApiAuthFinishRoute
   '/api/auth/start': typeof ApiAuthStartRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  '/': typeof IndexRoute
+  '/_fleet': typeof FleetRouteWithChildren
   '/healthz': typeof HealthzRoute
   '/pending': typeof PendingRoute
-  '/admin/requests': typeof AdminRequestsRoute
+  '/_fleet/connections': typeof FleetConnectionsRoute
+  '/_fleet/enroll': typeof FleetEnrollRoute
+  '/_fleet/history': typeof FleetHistoryRoute
   '/api/events': typeof ApiEventsRoute
-  '/api/items': typeof ApiItemsRoute
-  '/admin/': typeof AdminIndexRoute
+  '/api/sites': typeof ApiSitesRoute
+  '/_fleet/': typeof FleetIndexRoute
+  '/_fleet/sites/$slug': typeof FleetSitesSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/auth/finish': typeof ApiAuthFinishRoute
   '/api/auth/start': typeof ApiAuthStartRoute
@@ -114,47 +138,52 @@ export interface FileRouteTypes {
     | '/'
     | '/healthz'
     | '/pending'
-    | '/admin/requests'
+    | '/connections'
+    | '/enroll'
+    | '/history'
     | '/api/events'
-    | '/api/items'
-    | '/admin/'
+    | '/api/sites'
+    | '/sites/$slug'
     | '/api/auth/$'
     | '/api/auth/finish'
     | '/api/auth/start'
   fileRoutesByTo: FileRoutesByTo
   to:
-    | '/'
     | '/healthz'
     | '/pending'
-    | '/admin/requests'
+    | '/connections'
+    | '/enroll'
+    | '/history'
     | '/api/events'
-    | '/api/items'
-    | '/admin'
+    | '/api/sites'
+    | '/'
+    | '/sites/$slug'
     | '/api/auth/$'
     | '/api/auth/finish'
     | '/api/auth/start'
   id:
     | '__root__'
-    | '/'
+    | '/_fleet'
     | '/healthz'
     | '/pending'
-    | '/admin/requests'
+    | '/_fleet/connections'
+    | '/_fleet/enroll'
+    | '/_fleet/history'
     | '/api/events'
-    | '/api/items'
-    | '/admin/'
+    | '/api/sites'
+    | '/_fleet/'
+    | '/_fleet/sites/$slug'
     | '/api/auth/$'
     | '/api/auth/finish'
     | '/api/auth/start'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-  IndexRoute: typeof IndexRoute
+  FleetRoute: typeof FleetRouteWithChildren
   HealthzRoute: typeof HealthzRoute
   PendingRoute: typeof PendingRoute
-  AdminRequestsRoute: typeof AdminRequestsRoute
   ApiEventsRoute: typeof ApiEventsRoute
-  ApiItemsRoute: typeof ApiItemsRoute
-  AdminIndexRoute: typeof AdminIndexRoute
+  ApiSitesRoute: typeof ApiSitesRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiAuthFinishRoute: typeof ApiAuthFinishRoute
   ApiAuthStartRoute: typeof ApiAuthStartRoute
@@ -162,11 +191,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/': {
-      id: '/'
-      path: '/'
+    '/_fleet': {
+      id: '/_fleet'
+      path: ''
       fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+      preLoaderRoute: typeof FleetRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/healthz': {
@@ -183,19 +212,33 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PendingRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/admin/': {
-      id: '/admin/'
-      path: '/admin'
-      fullPath: '/admin/'
-      preLoaderRoute: typeof AdminIndexRouteImport
-      parentRoute: typeof rootRouteImport
+    '/_fleet/': {
+      id: '/_fleet/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof FleetIndexRouteImport
+      parentRoute: typeof FleetRoute
     }
-    '/admin/requests': {
-      id: '/admin/requests'
-      path: '/admin/requests'
-      fullPath: '/admin/requests'
-      preLoaderRoute: typeof AdminRequestsRouteImport
-      parentRoute: typeof rootRouteImport
+    '/_fleet/connections': {
+      id: '/_fleet/connections'
+      path: '/connections'
+      fullPath: '/connections'
+      preLoaderRoute: typeof FleetConnectionsRouteImport
+      parentRoute: typeof FleetRoute
+    }
+    '/_fleet/enroll': {
+      id: '/_fleet/enroll'
+      path: '/enroll'
+      fullPath: '/enroll'
+      preLoaderRoute: typeof FleetEnrollRouteImport
+      parentRoute: typeof FleetRoute
+    }
+    '/_fleet/history': {
+      id: '/_fleet/history'
+      path: '/history'
+      fullPath: '/history'
+      preLoaderRoute: typeof FleetHistoryRouteImport
+      parentRoute: typeof FleetRoute
     }
     '/api/events': {
       id: '/api/events'
@@ -204,12 +247,19 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiEventsRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/items': {
-      id: '/api/items'
-      path: '/api/items'
-      fullPath: '/api/items'
-      preLoaderRoute: typeof ApiItemsRouteImport
+    '/api/sites': {
+      id: '/api/sites'
+      path: '/api/sites'
+      fullPath: '/api/sites'
+      preLoaderRoute: typeof ApiSitesRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_fleet/sites/$slug': {
+      id: '/_fleet/sites/$slug'
+      path: '/sites/$slug'
+      fullPath: '/sites/$slug'
+      preLoaderRoute: typeof FleetSitesSlugRouteImport
+      parentRoute: typeof FleetRoute
     }
     '/api/auth/$': {
       id: '/api/auth/$'
@@ -235,14 +285,30 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface FleetRouteChildren {
+  FleetConnectionsRoute: typeof FleetConnectionsRoute
+  FleetEnrollRoute: typeof FleetEnrollRoute
+  FleetHistoryRoute: typeof FleetHistoryRoute
+  FleetIndexRoute: typeof FleetIndexRoute
+  FleetSitesSlugRoute: typeof FleetSitesSlugRoute
+}
+
+const FleetRouteChildren: FleetRouteChildren = {
+  FleetConnectionsRoute: FleetConnectionsRoute,
+  FleetEnrollRoute: FleetEnrollRoute,
+  FleetHistoryRoute: FleetHistoryRoute,
+  FleetIndexRoute: FleetIndexRoute,
+  FleetSitesSlugRoute: FleetSitesSlugRoute,
+}
+
+const FleetRouteWithChildren = FleetRoute._addFileChildren(FleetRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
-  IndexRoute: IndexRoute,
+  FleetRoute: FleetRouteWithChildren,
   HealthzRoute: HealthzRoute,
   PendingRoute: PendingRoute,
-  AdminRequestsRoute: AdminRequestsRoute,
   ApiEventsRoute: ApiEventsRoute,
-  ApiItemsRoute: ApiItemsRoute,
-  AdminIndexRoute: AdminIndexRoute,
+  ApiSitesRoute: ApiSitesRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiAuthFinishRoute: ApiAuthFinishRoute,
   ApiAuthStartRoute: ApiAuthStartRoute,

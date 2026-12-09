@@ -1,4 +1,4 @@
-# starter
+# ha-fleet
 
 > [!WARNING]
 > TanStack Start is NOT Next.js. There is no `getServerSideProps`, no
@@ -8,7 +8,7 @@
 > HTTP endpoints are server routes (`createFileRoute(...)({ server: { handlers } })`).
 > If you catch yourself writing a Next.js pattern, load the skills below first.
 
-`starter` is built on the default app stack (ADR-0001, in app-kit at `docs/adr/0001-default-app-stack.md`):
+`ha-fleet` is built on the default app stack (ADR-0001, in app-kit at `docs/adr/0001-default-app-stack.md`):
 TanStack Start on Bun, Drizzle on the shared CNPG Postgres, Authentik
 accounts through app-side OIDC, realtime over Postgres LISTEN/NOTIFY and SSE.
 The shared plumbing lives in the `@viktorbarzin/*` packages (table below);
@@ -216,50 +216,29 @@ are, except where this section says otherwise.
 <!-- Cloud replaces this block with this App's facts. -->
 <!-- cloud:end -->
 
-## Replacing the example
+## This app
 
-The template ships an example, `items`: each person's own list on the home
-page, with its "New item" field, `src/server/items.functions.ts` and `items.server.ts`, the
-`/api/items` route, the `items` table and `itemKeys` in
-`src/lib/query-keys.ts`. Replace it with the app's own data, but keep the
-tests that check the plumbing passing, pointed at the new code:
+The fleet manager for the HA fleet; README.md has the pages, the Request
+kinds, the commands and the env of both processes. Rules that hold it
+together:
 
-- `e2e/auth.spec.ts` (sign-in, access requests), `e2e/realtime.spec.ts`
-  (fan-out to another tab, the resync after a missed event) and
-  `e2e/cloud.spec.ts` (cloud mode) drive the home page through the "New
-  item" label and the `items` and `no-items` test ids. Give the new main
-  page a label and test ids of its own and use them there. These tests
-  expect a fresh user to see an empty list; for shared data, wait for the
-  list to finish loading instead (a test id on the list's container, which
-  is there whether it is empty or not), since other tests' rows are there.
-- `/silent-item` in `e2e/stack.ts` writes a row behind the app's back for
-  the resync test. Make it insert into the new table.
-- `src/server/http.server.test.ts`, `cloud.server.test.ts` and
-  `cloud-realtime.server.test.ts` call `/api/items` to check the 401 and
-  403 paths, CSRF, framing, bearer tokens and the connection pool. Point
-  them at an `/api` route of the new app, and change `known` in
-  `src/start.ts` to list it.
-- Then delete `/api/items`, `items.functions.ts`, `items.server.ts`,
-  `items.server.test.ts` and `itemKeys`, so no dead example is left.
-- Migrations, in two steps. First add the new table to `schema.server.ts`
-  and run `bun run db:generate`: that writes its `CREATE TABLE` migration.
-  Only then drop the `items` table and run `bun run db:generate` again for
-  the `DROP TABLE` migration. With an add and a drop in one generate,
-  drizzle-kit asks whether the new table renames the old one; with no
-  terminal (an agent's shell) that prompt crashes, and drizzle-kit has no
-  flag to answer it. Under the additive rule (Database), push the drop after
-  the new version runs, or with it while the app has no users yet.
-
-**Shared data.** The example is per person: `listItems` filters on
-`ownerSub`, and `addItem` publishes to the writer's own topic. For a list
-every member sees (a family's shopping list), leave the owner filter out and
-publish to `null`, which reaches every open stream (see Realtime). Published
-to `user.sub`, other members' tabs never see the write while realtime is
-on, because lists then do not poll. "Every member" means everyone who gets
-past sign-in: on a private App, the people on its allow list; on a public
-App, anyone with a homelab account. Keep family-only data in a private App.
-
-Run the full line in "Test locally first" before the push.
+- The web app writes only `requests` (queued rows) and `reveals`. Every
+  server function and `/api` route starts with `requireFleetAdmin`
+  (`src/server/guard.server.ts`): the `HA Fleet Admins` group, re-checked
+  within a minute. Nobody is approved into the app from inside it.
+- `src/lib/fleet.ts` holds the CLI's patterns (infra `cli/fleet.go`). The
+  web app parses a Request with them before it inserts it, and the worker
+  parses the stored row again before it runs it.
+- The worker (`src/worker`, entry `src/entrypoints/worker.ts`) runs the CLI
+  with no shell, the API token on stdin, and erases `args.api_token` when a
+  save-connection ends. The History never shows a token.
+- Words in the UI follow the fleet glossary: Site, Box, Service tag,
+  Enrollment, Run, Release, Connection, Move, Rotation, Request, Fleet admin,
+  Installer login.
+- jsonb columns use the `jsonb` helper in `schema.server.ts`, not Drizzle's:
+  Drizzle's stores a JSON string through Bun SQL.
+- This repo is public: no client names, client domains, addresses or
+  credentials in code, tests or commits.
 
 ## Load the TanStack skills before you write Start or Router code
 
@@ -375,10 +354,10 @@ To opt out for good, set `telemetry.enabled: false` in `src/app.config.ts`.
 - Logs: the app writes JSON lines to stdout, and the cluster ships every
   pod's output to Loki (`cloud logs` on Cloud, Grafana elsewhere).
 - Errors on the infra path: the `tanstack_app` module's first apply creates
-  the GlitchTip projects `starter` (browser) and `starter-server` (server),
-  stores their DSNs in Vault `secret/glitchtip` (`dsn_starter`,
-  `dsn_starter_server`) and gives the pod `SENTRY_DSN` and
-  `SENTRY_BROWSER_DSN` from the `starter-errors` Secret. Do not set either
+  the GlitchTip projects `ha-fleet` (browser) and `ha-fleet-server` (server),
+  stores their DSNs in Vault `secret/glitchtip` (`dsn_ha-fleet`,
+  `dsn_ha-fleet_server`) and gives the pod `SENTRY_DSN` and
+  `SENTRY_BROWSER_DSN` from the `ha-fleet-errors` Secret. Do not set either
   name yourself: the module refuses it. `error_reports = false` on the
   module turns this off.
 - Errors on Cloud: Cloud creates a `server` and a `browser` project for
@@ -386,7 +365,7 @@ To opt out for good, set `telemetry.enabled: false` in `src/app.config.ts`.
   so `cloud secrets set` refuses them. Cloud deletes the projects when the
   App leaves the Project or the Project is purged.
 
-Server Errors from `starter-server` go to the daily error bridge only once
+Server Errors from `ha-fleet-server` go to the daily error bridge only once
 its slug is in the bridge's `projects.json` (claude-agent-service); Cloud
 App errors stay in GlitchTip. Browser Errors wait for Viktor's `approved`.
 

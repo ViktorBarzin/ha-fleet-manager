@@ -4,7 +4,9 @@
  * E2E_PORT, and a control API on E2E_CONTROL_PORT that the specs (which run
  * under Node) use to drive the mock and the database.
  */
-import { resolve } from "node:path";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { startMockAuthentik } from "@viktorbarzin/auth/testing";
 import { migratedTestDatabase } from "@viktorbarzin/pg/testing";
 
@@ -30,6 +32,36 @@ const mock = await startMockAuthentik({
 });
 mock.addUser({ username: "guest", email: null, groups: ["Public Guests"] });
 
+// A fake Vault for Show logins: Kubernetes-auth login, then one KV v2 read.
+const vaultDir = mkdtempSync(join(tmpdir(), "e2e-vault-"));
+const saTokenFile = join(vaultDir, "token");
+writeFileSync(saTokenFile, "e2e-service-account-jwt");
+const E2E_LOGINS = {
+	ha_admin_username: "fleet-admin",
+	ha_admin_password: "e2e-admin-password",
+	ha_admin_totp: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+	installer_username: "installer-site-1",
+	installer_password: "e2e-installer-password",
+	installer_totp: "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U",
+	hostname: "fleet-site-1.example.com",
+};
+const vault = Bun.serve({
+	hostname: "127.0.0.1",
+	port: 0,
+	async fetch(request) {
+		const { pathname } = new URL(request.url);
+		if (pathname === "/v1/auth/kubernetes/login")
+			return Response.json({
+				auth: { client_token: "e2e-vault-token", lease_duration: 3600 },
+			});
+		if (request.headers.get("x-vault-token") !== "e2e-vault-token")
+			return new Response("{}", { status: 403 });
+		if (pathname === "/v1/secret/data/ha-fleet-login/site-1")
+			return Response.json({ data: { data: E2E_LOGINS } });
+		return new Response("{}", { status: 404 });
+	},
+});
+
 // This stack runs the Authentik mode: no Cloud variables from the shell.
 const inherited: Record<string, string | undefined> = { ...process.env };
 for (const key of Object.keys(inherited))
@@ -53,6 +85,8 @@ const server = Bun.spawn(
 			AUTHENTIK_API_URL: mock.apiUrl,
 			AUTHENTIK_READER_TOKEN: mock.readerToken,
 			AUTHENTIK_APPROVER_TOKEN: mock.approverToken,
+			VAULT_ADDR: `http://127.0.0.1:${vault.port}`,
+			VAULT_K8S_TOKEN_FILE: saTokenFile,
 		},
 		stdout: "inherit",
 		stderr: "inherit",
@@ -87,12 +121,55 @@ const control = Bun.serve({
 			mock.loginAs = String(body.username);
 			return Response.json({ ok: true });
 		}
-		if (pathname === "/silent-item") {
-			// A row written without NOTIFY: only a resync can show it.
+		if (pathname === "/groups") {
+			// Change a person's groups at the provider and forget the app's
+			// last answer, so the next check asks again.
 			const user = mock.users.get(String(body.username));
 			if (!user) return new Response("no such user", { status: 404 });
-			await database.client`insert into items (owner_sub, title) values (${user.uid}, ${String(body.title)})`;
+			user.groups.splice(0, user.groups.length, ...(body.groups as string[]));
+			await database.client`update member_checks set checked_at = now() - interval '1 hour' where sub = ${user.uid}`;
 			return Response.json({ ok: true });
+		}
+		if (pathname === "/age-sessions") {
+			await database.client`update auth_session set created_at = now() - interval '11 minutes'`;
+			return Response.json({ ok: true });
+		}
+		if (pathname === "/site") {
+			// A row as the worker writes it after a status poll.
+			const payload = body.payload as Record<string, unknown>;
+			await database.client`insert into site_status (slug, payload, changed_at, polled_at)
+				values (${String(payload.slug)}, ${payload}, now(), now())
+				on conflict (slug) do update set payload = excluded.payload`;
+			return Response.json({ ok: true });
+		}
+		if (pathname === "/connection") {
+			const payload = body.payload as Record<string, unknown>;
+			await database.client`insert into connections (slot, payload, polled_at)
+				values (${String(payload.slot)}, ${payload}, now())
+				on conflict (slot) do update set payload = excluded.payload`;
+			return Response.json({ ok: true });
+		}
+		if (pathname === "/silent-request") {
+			// A row written without NOTIFY: only a resync can show it.
+			await database.client`insert into requests (kind, slug, requested_by) values ('rotate', ${String(body.slug)}, 'nobody')`;
+			return Response.json({ ok: true });
+		}
+		if (pathname === "/requests") {
+			const rows =
+				await database.client`select kind, slug, args, requested_by, state from requests order by id`;
+			return Response.json({ requests: rows });
+		}
+		if (pathname === "/reset") {
+			await database.client`delete from requests`;
+			await database.client`delete from site_status`;
+			await database.client`delete from connections`;
+			await database.client`delete from reveals`;
+			return Response.json({ ok: true });
+		}
+		if (pathname === "/reveals") {
+			const rows =
+				await database.client`select who, slug from reveals order by id`;
+			return Response.json({ reveals: rows });
 		}
 		if (pathname === "/kill-listen") {
 			const pid = await listenPid();
@@ -114,6 +191,7 @@ async function stop() {
 	await Promise.race([server.exited, Bun.sleep(3_000)]);
 	server.kill(9);
 	await control.stop(true);
+	vault.stop(true);
 	await mock.stop();
 	await database.drop();
 	process.exit(0);

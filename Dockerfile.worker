@@ -1,0 +1,64 @@
+# The fleet manager's worker image (src/worker, contract 5). Build context:
+# the repository root.
+#
+#   docker build -f Dockerfile.worker -t ha-fleet-manager-worker:local .
+#
+# On infra's CI image (OpenTofu, Terragrunt, Vault, kubectl, git-crypt,
+# openssh-client), because `homelab fleet add|remove|tunnel` applies the
+# ha-fleet stack through scripts/tg. It adds Bun for the worker itself,
+# Tailscale (run tailscaled with --tun=userspace-networking) for the SSH to
+# the Boxes, the `homelab` binary built from the public infra repo's cli/,
+# and `presence` with pymysql, which `homelab tf apply` claims through.
+#
+# INFRA_REF picks the infra commit the `homelab` binary is built from: a
+# branch or a full commit hash. INFRA_CI_TAG is the infra-ci tag infra's
+# own pipeline runs (.woodpecker/default.yml).
+ARG INFRA_CI_TAG=latest
+
+# --- the worker bundle: one file, no node_modules at run time
+FROM oven/bun:1.4.3 AS app
+WORKDIR /src
+COPY package.json bun.lock bunfig.toml ./
+RUN bun install --frozen-lockfile
+COPY . .
+RUN bun build --target bun --outdir /out src/entrypoints/worker.ts
+
+# --- homelab and presence from the public infra repo
+FROM golang:1.26.12-alpine AS homelab
+ARG INFRA_REF=master
+RUN apk add --no-cache git
+RUN git clone --filter=blob:none --no-checkout https://github.com/ViktorBarzin/infra.git /infra \
+    && cd /infra \
+    && git sparse-checkout set cli playbooks/files/devvm \
+    && git checkout "${INFRA_REF}" \
+    && git log -1 --format='infra %H %s'
+WORKDIR /infra/cli
+RUN CGO_ENABLED=0 go build -trimpath \
+      -ldflags "-s -w -X main.version=$(cat VERSION)" \
+      -o /out/homelab . \
+    && cp /infra/playbooks/files/devvm/presence /out/presence
+
+FROM tailscale/tailscale:v1.106.4 AS tailscale
+FROM oven/bun:1.4.3-alpine AS bun
+
+# --- runtime
+FROM ghcr.io/viktorbarzin/infra-ci:${INFRA_CI_TAG}
+# libgcc and libstdc++: Bun's musl build links them. py3-pymysql: presence.
+RUN apk add --no-cache ca-certificates libgcc libstdc++ py3-pymysql
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=tailscale /usr/local/bin/tailscale /usr/local/bin/tailscaled /usr/local/bin/
+COPY --from=homelab /out/homelab /usr/local/bin/homelab
+COPY --from=homelab --chmod=0755 /out/presence /usr/local/bin/presence
+COPY --from=app /out/worker.js /app/entrypoints/worker.js
+RUN addgroup -g 10001 worker \
+    && adduser -D -u 10001 -G worker -h /home/worker worker \
+    && bun --version && homelab --version && tailscale version && presence --help >/dev/null
+ARG SERVICE_VERSION=dev
+ENV NODE_ENV=production \
+    HOME=/home/worker \
+    HOMELAB_BIN=/usr/local/bin/homelab \
+    NO_COLOR=1 \
+    SERVICE_VERSION=${SERVICE_VERSION}
+USER 10001:10001
+WORKDIR /home/worker
+CMD ["bun", "/app/entrypoints/worker.js"]
