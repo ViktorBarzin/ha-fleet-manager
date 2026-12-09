@@ -17,6 +17,7 @@ import { Route as FleetConnectionsRouteImport } from './routes/_fleet/connection
 import { Route as FleetEnrollRouteImport } from './routes/_fleet/enroll'
 import { Route as FleetHistoryRouteImport } from './routes/_fleet/history'
 import { Route as FleetHowRouteImport } from './routes/_fleet/how'
+import { Route as FleetStickRouteImport } from './routes/_fleet/stick'
 import { Route as ApiEventsRouteImport } from './routes/api/events'
 import { Route as ApiSitesRouteImport } from './routes/api/sites'
 import { Route as FleetSitesSlugRouteImport } from './routes/_fleet/sites/$slug'
@@ -63,6 +64,11 @@ const FleetHowRoute = FleetHowRouteImport.update({
   path: '/how',
   getParentRoute: () => FleetRoute,
 } as any)
+const FleetStickRoute = FleetStickRouteImport.update({
+  id: '/stick',
+  path: '/stick',
+  getParentRoute: () => FleetRoute,
+} as any)
 const ApiEventsRoute = ApiEventsRouteImport.update({
   id: '/api/events',
   path: '/api/events',
@@ -102,6 +108,7 @@ export interface FileRoutesByFullPath {
   '/enroll': typeof FleetEnrollRoute
   '/history': typeof FleetHistoryRoute
   '/how': typeof FleetHowRoute
+  '/stick': typeof FleetStickRoute
   '/api/events': typeof ApiEventsRoute
   '/api/sites': typeof ApiSitesRoute
   '/sites/$slug': typeof FleetSitesSlugRoute
@@ -116,6 +123,7 @@ export interface FileRoutesByTo {
   '/enroll': typeof FleetEnrollRoute
   '/history': typeof FleetHistoryRoute
   '/how': typeof FleetHowRoute
+  '/stick': typeof FleetStickRoute
   '/api/events': typeof ApiEventsRoute
   '/api/sites': typeof ApiSitesRoute
   '/': typeof FleetIndexRoute
@@ -133,6 +141,7 @@ export interface FileRoutesById {
   '/_fleet/enroll': typeof FleetEnrollRoute
   '/_fleet/history': typeof FleetHistoryRoute
   '/_fleet/how': typeof FleetHowRoute
+  '/_fleet/stick': typeof FleetStickRoute
   '/api/events': typeof ApiEventsRoute
   '/api/sites': typeof ApiSitesRoute
   '/_fleet/': typeof FleetIndexRoute
@@ -151,6 +160,7 @@ export interface FileRouteTypes {
     | '/enroll'
     | '/history'
     | '/how'
+    | '/stick'
     | '/api/events'
     | '/api/sites'
     | '/sites/$slug'
@@ -165,6 +175,7 @@ export interface FileRouteTypes {
     | '/enroll'
     | '/history'
     | '/how'
+    | '/stick'
     | '/api/events'
     | '/api/sites'
     | '/'
@@ -181,6 +192,7 @@ export interface FileRouteTypes {
     | '/_fleet/enroll'
     | '/_fleet/history'
     | '/_fleet/how'
+    | '/_fleet/stick'
     | '/api/events'
     | '/api/sites'
     | '/_fleet/'
@@ -259,6 +271,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof FleetHowRouteImport
       parentRoute: typeof FleetRoute
     }
+    '/_fleet/stick': {
+      id: '/_fleet/stick'
+      path: '/stick'
+      fullPath: '/stick'
+      preLoaderRoute: typeof FleetStickRouteImport
+      parentRoute: typeof FleetRoute
+    }
     '/api/events': {
       id: '/api/events'
       path: '/api/events'
@@ -309,6 +328,7 @@ interface FleetRouteChildren {
   FleetEnrollRoute: typeof FleetEnrollRoute
   FleetHistoryRoute: typeof FleetHistoryRoute
   FleetHowRoute: typeof FleetHowRoute
+  FleetStickRoute: typeof FleetStickRoute
   FleetIndexRoute: typeof FleetIndexRoute
   FleetSitesSlugRoute: typeof FleetSitesSlugRoute
 }
@@ -318,6 +338,7 @@ const FleetRouteChildren: FleetRouteChildren = {
   FleetEnrollRoute: FleetEnrollRoute,
   FleetHistoryRoute: FleetHistoryRoute,
   FleetHowRoute: FleetHowRoute,
+  FleetStickRoute: FleetStickRoute,
   FleetIndexRoute: FleetIndexRoute,
   FleetSitesSlugRoute: FleetSitesSlugRoute,
 }
