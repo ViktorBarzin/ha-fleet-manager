@@ -192,6 +192,14 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
         run: echo "sha=$(echo ${{ github.sha }} | cut -c1-8)" >> "$GITHUB_OUTPUT"
+      # The worker's homelab binary is built from this exact infra commit, so
+      # a CLI change busts the build cache and gets its own worker tag.
+      - id: infra
+        run: |
+          ref=$(git ls-remote https://github.com/ViktorBarzin/infra.git refs/heads/master | cut -f1)
+          test -n "$ref"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "short=$(echo "$ref" | cut -c1-8)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -209,7 +217,7 @@ jobs:
           cache-from: type=gha,scope=ha-fleet-manager
           cache-to: type=gha,mode=max,scope=ha-fleet-manager
       # The worker (src/worker) runs from its own image on infra's CI image,
-      # with homelab, Tailscale and presence (Dockerfile.worker). Same tag.
+      # with homelab, Tailscale and presence (Dockerfile.worker). Tag <app sha>-<infra sha>.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -219,8 +227,9 @@ jobs:
           provenance: false
           build-args: |
             SERVICE_VERSION=${{ steps.meta.outputs.sha }}
+            INFRA_REF=${{ steps.infra.outputs.ref }}
           tags: |
-            ghcr.io/viktorbarzin/ha-fleet-manager-worker:${{ steps.meta.outputs.sha }}
+            ghcr.io/viktorbarzin/ha-fleet-manager-worker:${{ steps.meta.outputs.sha }}-${{ steps.infra.outputs.short }}
             ghcr.io/viktorbarzin/ha-fleet-manager-worker:latest
           cache-from: type=gha,scope=ha-fleet-manager-worker
           cache-to: type=gha,mode=max,scope=ha-fleet-manager-worker
