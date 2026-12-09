@@ -6,10 +6,18 @@
 
 export type StickOs = "mac" | "linux" | "windows";
 
-export const STICK_OSES: { id: StickOs; label: string; shell: string }[] = [
-	{ id: "mac", label: "macOS", shell: "Terminal" },
-	{ id: "windows", label: "Windows", shell: "PowerShell as administrator" },
-	{ id: "linux", label: "Linux", shell: "a terminal" },
+export const STICK_OSES: { id: StickOs; label: string; open: string }[] = [
+	{
+		id: "mac",
+		label: "macOS",
+		open: "Open Terminal: press Command and Space, type Terminal and press Return.",
+	},
+	{
+		id: "windows",
+		label: "Windows",
+		open: "Open PowerShell as administrator: click Start, type PowerShell, then click Run as administrator.",
+	},
+	{ id: "linux", label: "Linux", open: "Open a terminal." },
 ];
 
 /** The OS a browser runs on, from its user agent; a Mac when it is not clear. */

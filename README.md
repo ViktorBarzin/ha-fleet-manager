@@ -28,7 +28,7 @@ row. The worker holds the admin keys. Plan:
 | How it works `/how` | the six steps, who does each and how long it took on the test Box, and a diagram of the parts |
 | Connections `/connections` | the current and the next Connection by domain; Save connection (the API token goes on the worker's stdin, then is erased from the row), Move every Site, Promote |
 | History `/history` | every Request, newest first, with its output |
-| USB stick `/stick` | Write to stick: in Chrome or Edge on a computer, copies the stick image's files onto a FAT32 stick the person picks, then reads them back. Before that, commands that format the stick as FAT32, one tab per OS, the tab picked from the browser's user agent (`src/lib/stick-commands.ts`); each checks the disk is on USB first. A download of the image for Etcher |
+| USB stick `/stick` | a wizard, one question or command per screen: is the stick FAT32; if not, which computer (this browser's OS offered first, from its user agent), then find the stick and format it with a command that checks the disk is on USB (`src/lib/stick-commands.ts`); then Write to stick, which in Chrome or Edge copies the image's files onto the stick and reads them back. Other browsers get the image to download for Etcher |
 
 The header has a Light and Dark switch. The app is light unless Dark is
 picked; the choice is kept per browser (`src/lib/theme.ts`), and a head
