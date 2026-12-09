@@ -19,7 +19,7 @@ import type { ConnectionView, SiteStatus } from "#/lib/fleet";
 import { connections, requests, siteStatus } from "#/server/db/schema.server";
 import { adminUrl, testDb } from "#/test/db";
 import { childEnv } from "./cli";
-import { createWorker } from "./worker";
+import { createWorker, type WorkerConfig } from "./worker";
 
 const FAKE = resolve(import.meta.dir, "testdata/fake-homelab");
 const ID = "0123456789abcdef0123456789abcdef";
@@ -72,7 +72,11 @@ function calls(): string[] {
 	}
 }
 
-function worker(env: Record<string, string> = {}, statusIntervalMs = 600_000) {
+function worker(
+	env: Record<string, string> = {},
+	statusIntervalMs = 600_000,
+	extra: Partial<WorkerConfig> = {},
+) {
 	return createWorker({
 		db: t.db,
 		bin: FAKE,
@@ -91,6 +95,7 @@ function worker(env: Record<string, string> = {}, statusIntervalMs = 600_000) {
 			slack.push(JSON.parse(String(init?.body)).text);
 			return new Response("ok");
 		},
+		...extra,
 	});
 }
 
@@ -271,6 +276,83 @@ describe.skipIf(!adminUrl)("the worker", () => {
 	}, 10_000);
 });
 
+describe.skipIf(!adminUrl)("the worker's checkout and Vault token", () => {
+	function log(line: string) {
+		writeFileSync(join(dir, "log"), `${line}\n`, { flag: "a" });
+	}
+
+	test("before each Request, and only then, it brings the checkout to the newest commit", async () => {
+		const w = worker({}, 600_000, {
+			syncCheckout: async () => log("sync"),
+		});
+		await w.init();
+		await queue("run", "site-1");
+		await w.processNext();
+		expect(calls()).toEqual([
+			"fleet connection list --json",
+			"fleet status --json",
+			"sync",
+			"fleet run site-1",
+			"fleet status --json",
+		]);
+	});
+
+	test("a failed sync fails the Request and runs nothing", async () => {
+		const w = worker({}, 600_000, {
+			syncCheckout: async () => {
+				throw new Error("git fetch origin master failed: no route");
+			},
+		});
+		const id = await queue("rotate", "site-1");
+		await w.processNext();
+		const row = await request(id);
+		expect(row.state).toBe("failed");
+		expect(row.output).toBe(
+			"not run: the infra checkout could not be updated: git fetch origin master failed: no route",
+		);
+		expect(calls()).toEqual([]);
+	});
+
+	test("every CLI run gets its own Vault token, revoked once it ends", async () => {
+		let issued = 0;
+		const revoked: string[] = [];
+		const w = worker({ FAKE_TOKENS: join(dir, "tokens") }, 600_000, {
+			vaultToken: async () => {
+				issued += 1;
+				const value = `hvs.t${issued}`;
+				return {
+					value,
+					revoke: async () => {
+						revoked.push(value);
+					},
+				};
+			},
+		});
+		await w.init();
+		await queue("run", "site-1");
+		await w.processNext();
+		const used = readFileSync(join(dir, "tokens"), "utf8").trim().split("\n");
+		expect(used).toEqual(["hvs.t1", "hvs.t2", "hvs.t3", "hvs.t4"]);
+		expect(revoked).toEqual(used);
+	});
+
+	test("a failed Vault login fails the Request and runs nothing", async () => {
+		const w = worker({}, 600_000, {
+			vaultToken: async () => {
+				throw new Error("Vault login as ha-fleet-ops answered 403");
+			},
+		});
+		const id = await queue("run", "site-1");
+		await w.processNext();
+		const row = await request(id);
+		expect(row.state).toBe("failed");
+		expect(row.output).toBe(
+			"not run: no Vault token: Vault login as ha-fleet-ops answered 403",
+		);
+		expect(calls()).toEqual([]);
+	});
+});
+
 test("childEnv hands the CLI no database or Slack settings", () => {
 	expect(
 		childEnv({
@@ -281,6 +363,7 @@ test("childEnv hands the CLI no database or Slack settings", () => {
 			SLACK_WEBHOOK_URL: "https://hooks",
 			SLACK_WEBHOOK_URL_FILE: "/secrets/slack",
 			HOMELAB_BIN: "/usr/local/bin/homelab",
+			HOMELAB_SYNC_BRANCH: "master",
 		}),
 	).toEqual({ PATH: "/bin", VAULT_ADDR: "https://vault" });
 });

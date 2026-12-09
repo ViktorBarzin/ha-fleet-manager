@@ -65,13 +65,22 @@ Web app: the `tanstack_app` module's env contract (infra
 | `VAULT_K8S_TOKEN_FILE` | the mounted service account token | the JWT for the login |
 | `VAULT_LOGIN_PREFIX` | `ha-fleet-login` | under KV mount `secret` |
 
-Worker: `DATABASE_URL`, `DATABASE_PASSWORD_FILE` (as the web app),
-`HOMELAB_BIN` (the image sets `/usr/local/bin/homelab`), `HOMELAB_CWD` (the
-directory the CLI runs in, such as the infra checkout), `SLACK_WEBHOOK_URL`
-or `SLACK_WEBHOOK_URL_FILE` (unset sends nothing), and whatever `homelab
-fleet` needs, for example `VAULT_ADDR`, `FLEET_SSH_KEY` and `FLEET_SSH_PROXY`.
-The CLI gets the worker's environment without the `DATABASE_*`,
-`SLACK_WEBHOOK_URL*` and `HOMELAB_*` names. The image carries `tailscaled`
+Worker:
+
+| name | default | what |
+|---|---|---|
+| `DATABASE_URL`, `DATABASE_PASSWORD_FILE` | none | as the web app |
+| `HOMELAB_BIN` | the image sets `/usr/local/bin/homelab` | the CLI |
+| `HOMELAB_CWD` | the worker's own | the directory the CLI runs in: the unlocked infra checkout |
+| `HOMELAB_SYNC_BRANCH` | unset: no sync | before each Request, `git fetch origin <branch>` and `git reset --hard origin/<branch>` in `HOMELAB_CWD`; a failed sync fails the Request and runs nothing |
+| `VAULT_ADDR` and `VAULT_ROLE` | unset: no login | a Kubernetes-auth login per CLI run (`VAULT_AUTH_PATH`, default `kubernetes`; `VAULT_K8S_TOKEN_FILE`, default the service account token); the CLI gets the token as `VAULT_TOKEN`, and the worker revokes it when the run ends |
+| `SLACK_WEBHOOK_URL` or `SLACK_WEBHOOK_URL_FILE` | unset sends nothing | Slack #alerts |
+
+plus whatever `homelab fleet` needs: `FLEET_SSH_KEY`, `FLEET_SSH_PROXY`,
+`PRESENCE_DSN` for the presence claim of `homelab tf apply`, and
+`TF_PLUGIN_CACHE_DIR`. The CLI gets the worker's environment without the
+`DATABASE_*`, `SLACK_WEBHOOK_URL*`, `HOMELAB_BIN`, `HOMELAB_CWD` and
+`HOMELAB_SYNC_BRANCH` names. The image carries `tailscaled`
 for a userspace VPN node (`--tun=userspace-networking`) and `presence` with
 pymysql.
 

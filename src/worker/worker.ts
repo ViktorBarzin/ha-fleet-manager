@@ -6,6 +6,10 @@
  * Box or the Site list, it polls `homelab fleet status --json` into
  * site_status and tells Slack what changed. After each Connection command,
  * and at start, it caches `homelab fleet connection list --json`.
+ *
+ * Before each Request it brings the infra checkout to the newest commit
+ * (syncCheckout), and each CLI run gets its own Vault token (vaultToken).
+ * When either fails, the Request fails and nothing runs.
  */
 import { getLogger, type Logger } from "@viktorbarzin/log";
 
@@ -17,7 +21,7 @@ import {
 	invocationFor,
 	statusInvocation,
 } from "./argv";
-import { runCli } from "./cli";
+import { type CliResult, runCli } from "./cli";
 import { claimNext, failOrphans, finishRequest } from "./queue";
 import { postSlack, type SlackDeps, statusMessage } from "./slack";
 import {
@@ -26,6 +30,7 @@ import {
 	storeConnections,
 	storeStatus,
 } from "./status";
+import type { VaultToken } from "./vault";
 
 export const STATUS_INTERVAL_MS = 10 * 60 * 1000;
 /** A Terraform apply of the ha-fleet stack can take minutes; nothing takes this long. */
@@ -41,6 +46,10 @@ export interface WorkerConfig {
 	/** The CLI's environment (childEnv of the worker's). */
 	env: Record<string, string>;
 	slackWebhookUrl: string | null;
+	/** Brings the checkout at `cwd` up to date; runs before each Request. */
+	syncCheckout?: () => Promise<void>;
+	/** A new Vault token for one CLI run; the CLI gets it as VAULT_TOKEN. */
+	vaultToken?: () => Promise<VaultToken>;
 	statusIntervalMs?: number;
 	/** How long to wait before looking for a queued Request again. */
 	idleMs?: number;
@@ -57,11 +66,36 @@ export function createWorker(config: WorkerConfig) {
 	const statusIntervalMs = config.statusIntervalMs ?? STATUS_INTERVAL_MS;
 	const idleMs = config.idleMs ?? 2_000;
 	const slackDeps: SlackDeps = { fetch: config.fetch ?? fetch };
-	const cliOptions = (timeoutMs: number) => ({
-		...(config.cwd ? { cwd: config.cwd } : {}),
-		env: config.env,
-		timeoutMs,
-	});
+
+	/** Thrown before a CLI run starts; the Request fails with this reason. */
+	class NotRun extends Error {}
+
+	/** Run the CLI once, with a Vault token of its own when one is configured. */
+	async function cli(
+		invocation: ReturnType<typeof statusInvocation>,
+		timeoutMs: number,
+	): Promise<CliResult> {
+		let token: VaultToken | null = null;
+		if (config.vaultToken) {
+			try {
+				token = await config.vaultToken();
+			} catch (err) {
+				throw new NotRun(`no Vault token: ${errorText(err)}`);
+			}
+		}
+		try {
+			return await runCli(invocation, {
+				...(config.cwd ? { cwd: config.cwd } : {}),
+				env: token ? { ...config.env, VAULT_TOKEN: token.value } : config.env,
+				timeoutMs,
+			});
+		} finally {
+			if (token)
+				await token.revoke().catch((err: unknown) => {
+					log.warning("vault token not revoked", { error: errorText(err) });
+				});
+		}
+	}
 
 	let stopping = false;
 	let wake: (() => void) | null = null;
@@ -75,10 +109,7 @@ export function createWorker(config: WorkerConfig) {
 
 	async function pollStatus(): Promise<void> {
 		nextPoll = Date.now() + statusIntervalMs;
-		const result = await runCli(
-			statusInvocation(config.bin),
-			cliOptions(STATUS_TIMEOUT_MS),
-		);
+		const result = await cli(statusInvocation(config.bin), STATUS_TIMEOUT_MS);
 		if (result.code !== 0) {
 			log.warning("status poll failed", {
 				code: result.code,
@@ -108,9 +139,9 @@ export function createWorker(config: WorkerConfig) {
 	}
 
 	async function refreshConnections(): Promise<void> {
-		const result = await runCli(
+		const result = await cli(
 			connectionListInvocation(config.bin),
-			cliOptions(STATUS_TIMEOUT_MS),
+			STATUS_TIMEOUT_MS,
 		);
 		const parsed =
 			result.code === 0 ? parseConnectionOutput(result.stdout) : null;
@@ -124,11 +155,36 @@ export function createWorker(config: WorkerConfig) {
 		await storeConnections(config.db, parsed.connections, new Date());
 	}
 
-	async function execute(row: RequestRow, request: FleetRequest) {
-		const result = await runCli(
-			invocationFor(config.bin, request),
-			cliOptions(COMMAND_TIMEOUT_MS),
-		);
+	/** Run the Request's command; false when it never started. */
+	async function execute(
+		row: RequestRow,
+		request: FleetRequest,
+	): Promise<boolean> {
+		let result: CliResult;
+		try {
+			if (config.syncCheckout) {
+				try {
+					await config.syncCheckout();
+				} catch (err) {
+					throw new NotRun(
+						`the infra checkout could not be updated: ${errorText(err)}`,
+					);
+				}
+			}
+			result = await cli(
+				invocationFor(config.bin, request),
+				COMMAND_TIMEOUT_MS,
+			);
+		} catch (err) {
+			if (!(err instanceof NotRun)) throw err;
+			await finishRequest(config.db, row.id, {
+				ok: false,
+				output: `not run: ${err.message}`,
+				eraseToken: true,
+			});
+			log.warning("request not run", { id: row.id, reason: err.message });
+			return false;
+		}
 		const ok = result.code === 0 && !result.timedOut;
 		const tail = result.timedOut
 			? `\ntimed out after ${COMMAND_TIMEOUT_MS / 60_000} minutes`
@@ -154,6 +210,7 @@ export function createWorker(config: WorkerConfig) {
 			);
 		if (request.kind === "promote-connection" && ok)
 			await slack(`HA fleet: next connection promoted by ${row.requestedBy}`);
+		return true;
 	}
 
 	/** Run one queued Request; false when none was queued. */
@@ -170,7 +227,7 @@ export function createWorker(config: WorkerConfig) {
 			log.warning("request refused", { id: row.id, reason: parsed.reason });
 			return true;
 		}
-		await execute(row, parsed.request);
+		if (!(await execute(row, parsed.request))) return true;
 		if (POLL_AFTER.has(row.kind)) await pollStatus();
 		if (CONNECTION_KINDS.has(row.kind)) await refreshConnections();
 		return true;
@@ -194,7 +251,7 @@ export function createWorker(config: WorkerConfig) {
 		try {
 			return await step();
 		} catch (err) {
-			log.error(`${name} failed`, { error: String(err) });
+			log.error(`${name} failed`, { error: errorText(err) });
 			return null;
 		}
 	}
@@ -235,4 +292,8 @@ export function createWorker(config: WorkerConfig) {
 			await loop;
 		},
 	};
+}
+
+function errorText(err: unknown): string {
+	return err instanceof Error ? err.message : String(err);
 }

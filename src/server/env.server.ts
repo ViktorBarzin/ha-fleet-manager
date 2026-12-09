@@ -19,6 +19,7 @@ import {
 } from "@viktorbarzin/pg";
 
 import { app } from "#/app.config";
+import type { VaultLoginSettings } from "#/worker/vault";
 
 /**
  * Read through an alias: Vite rewrites the literal `process.env.NODE_ENV` to
@@ -344,6 +345,17 @@ export interface WorkerSettings {
 	homelabBin: string;
 	/** HOMELAB_CWD: where the CLI runs (the infra checkout); unset keeps the worker's. */
 	homelabCwd: string | null;
+	/**
+	 * HOMELAB_SYNC_BRANCH: with HOMELAB_CWD a git checkout, the worker fetches
+	 * this branch from origin and resets the checkout to it before each
+	 * Request. Null leaves the checkout alone.
+	 */
+	syncBranch: string | null;
+	/**
+	 * A Kubernetes-auth login per CLI run, passed to the CLI as VAULT_TOKEN.
+	 * Null (VAULT_ADDR or VAULT_ROLE unset) leaves the CLI with its own token.
+	 */
+	vault: VaultLoginSettings | null;
 	/** SLACK_WEBHOOK_URL (or SLACK_WEBHOOK_URL_FILE); null sends nothing. */
 	slackWebhookUrl: string | null;
 	/** The whole environment, for the CLI (the worker strips its own names). */
@@ -351,9 +363,23 @@ export interface WorkerSettings {
 }
 
 export function workerSettings(): WorkerSettings {
+	const vaultAddr = env("VAULT_ADDR");
+	const vaultRole = env("VAULT_ROLE");
 	return {
 		homelabBin: env("HOMELAB_BIN") ?? "homelab",
 		homelabCwd: env("HOMELAB_CWD"),
+		syncBranch: env("HOMELAB_SYNC_BRANCH"),
+		vault:
+			vaultAddr === null || vaultRole === null
+				? null
+				: {
+						addr: vaultAddr.replace(/\/+$/, ""),
+						role: vaultRole,
+						authPath: env("VAULT_AUTH_PATH") ?? "kubernetes",
+						tokenFile:
+							env("VAULT_K8S_TOKEN_FILE") ??
+							"/var/run/secrets/kubernetes.io/serviceaccount/token",
+					},
 		slackWebhookUrl: secret("SLACK_WEBHOOK_URL"),
 		env: { ...runtimeEnv },
 	};

@@ -27,6 +27,7 @@ import {
 	serverErrorDsn,
 	serviceInfo,
 	telemetrySettings,
+	workerSettings,
 } from "./env.server";
 
 const saved = { ...process.env };
@@ -375,5 +376,34 @@ describe("bucket", () => {
 	])("S3_BUCKET without %s is a configuration error", (name) => {
 		setEnv({ ...bucket, [name]: undefined });
 		expect(() => bucketSettings()).toThrow(name);
+	});
+});
+
+describe("workerSettings", () => {
+	test("the checkout sync and the Vault login are off until named", () => {
+		delete process.env.HOMELAB_SYNC_BRANCH;
+		delete process.env.VAULT_ROLE;
+		process.env.HOMELAB_CWD = "/workspace/infra";
+		process.env.VAULT_ADDR = "http://vault:8200";
+		const settings = workerSettings();
+		expect(settings.syncBranch).toBeNull();
+		expect(settings.vault).toBeNull();
+	});
+
+	test("HOMELAB_SYNC_BRANCH and VAULT_ROLE turn them on", () => {
+		process.env.HOMELAB_CWD = "/workspace/infra";
+		process.env.HOMELAB_SYNC_BRANCH = "master";
+		process.env.VAULT_ADDR = "http://vault:8200/";
+		process.env.VAULT_ROLE = "ha-fleet-ops";
+		delete process.env.VAULT_AUTH_PATH;
+		delete process.env.VAULT_K8S_TOKEN_FILE;
+		const settings = workerSettings();
+		expect(settings.syncBranch).toBe("master");
+		expect(settings.vault).toEqual({
+			addr: "http://vault:8200",
+			role: "ha-fleet-ops",
+			authPath: "kubernetes",
+			tokenFile: "/var/run/secrets/kubernetes.io/serviceaccount/token",
+		});
 	});
 });

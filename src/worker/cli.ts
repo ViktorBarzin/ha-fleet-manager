@@ -23,7 +23,8 @@ export interface CliOptions {
 }
 
 /** Names the CLI must not see: the worker's own database and Slack settings. */
-const PRIVATE = /^(DATABASE_|SLACK_WEBHOOK_URL|HOMELAB_BIN$|HOMELAB_CWD$)/;
+const PRIVATE =
+	/^(DATABASE_|SLACK_WEBHOOK_URL|HOMELAB_BIN$|HOMELAB_CWD$|HOMELAB_SYNC_BRANCH$)/;
 
 /** The worker's environment minus what only the worker needs. */
 export function childEnv(
