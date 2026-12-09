@@ -13,6 +13,17 @@ export const STICK_IMAGE = {
 	bytes: 3_096_576,
 } as const;
 
+/**
+ * The same files as a zip, for Windows, which has no raw image writer built
+ * in. The server builds it from the image (src/server/stick.server.ts); it is
+ * byte-for-byte the same each time, so its hash is pinned too.
+ */
+export const STICK_ZIP = {
+	url: "/ha-fleet-usb.zip",
+	fileName: "ha-fleet-usb.zip",
+	sha256: "d78292a9274c457b50bfbad5bad21417e4278dc0284b26aa86f625679b3dcb19",
+} as const;
+
 export interface StickFile {
 	/** Slash-separated, from the root of the stick. */
 	path: string;

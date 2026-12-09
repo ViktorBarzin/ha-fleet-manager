@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { Section } from "#/components/fleet";
+import { StickTerminal } from "#/components/stick-terminal";
 import { Button } from "#/components/ui/button";
 import {
 	STICK_IMAGE,
@@ -131,7 +132,9 @@ function StickPage() {
 				</p>
 			</Section>
 
-			<Section title="Or write the image">
+			<StickTerminal />
+
+			<Section title="Or write the image with an app">
 				<p className="text-sm">
 					<a
 						href={STICK_IMAGE.url}

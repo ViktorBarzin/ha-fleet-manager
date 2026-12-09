@@ -1,4 +1,4 @@
-import type { Browser, Page } from "@playwright/test";
+import type { Browser, BrowserContextOptions, Page } from "@playwright/test";
 
 const control = `http://127.0.0.1:${process.env.E2E_CONTROL_PORT}`;
 
@@ -38,8 +38,9 @@ export async function signedInPage(
 	browser: Browser,
 	username: string,
 	path = "/",
+	options: BrowserContextOptions = {},
 ): Promise<Page> {
-	const context = await browser.newContext();
+	const context = await browser.newContext(options);
 	const page = await context.newPage();
 	await call("/login-as", { username });
 	await page.goto(`/api/auth/start?return=${encodeURIComponent(path)}`);

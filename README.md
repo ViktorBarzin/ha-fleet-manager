@@ -28,7 +28,7 @@ row. The worker holds the admin keys. Plan:
 | How it works `/how` | the six steps, who does each and how long it took on the test Box, and a diagram of the parts |
 | Connections `/connections` | the current and the next Connection by domain; Save connection (the API token goes on the worker's stdin, then is erased from the row), Move every Site, Promote |
 | History `/history` | every Request, newest first, with its output |
-| USB stick `/stick` | Write to stick: in Chrome or Edge on a computer, copies the stick image's files onto a FAT32 stick the person picks, then reads them back; a download of the image for Etcher elsewhere |
+| USB stick `/stick` | Write to stick: in Chrome or Edge on a computer, copies the stick image's files onto a FAT32 stick the person picks, then reads them back; terminal commands per OS, the tab picked from the browser's user agent (a Mac and Linux write the image with dd; Windows unpacks `/ha-fleet-usb.zip`, built from the image, onto a FAT32 stick); a download of the image for Etcher |
 
 The header has a Light and Dark switch. The app is light unless Dark is
 picked; the choice is kept per browser (`src/lib/theme.ts`), and a head
@@ -41,8 +41,8 @@ poll. The boot server has no push, so the Site page polls it every 30 s.
 
 The stick image is `public/ha-fleet-usb.img`, a copy of the fleet repo's
 `usb/ha-fleet-usb.img` (`ha-fleet/fleet` commit 0a9687f). When that image
-changes, copy it here and update `STICK_IMAGE.sha256` in `src/lib/stick.ts`;
-the unit test fails until both match. Browsers cannot write a raw image to a
+changes, copy it here and update `STICK_IMAGE.sha256` and `STICK_ZIP.sha256`
+in `src/lib/stick.ts`; the unit tests fail until they match. Browsers cannot write a raw image to a
 USB stick, so the page writes the image's files instead (`stickFiles` reads
 the FAT12 image) through the File System Access API. A UEFI firmware boots
 `\EFI\BOOT\BOOTX64.EFI` from the FAT32 stick the same as from the image.

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { app } from "../src/app.config";
+import { STICK_ZIP } from "../src/lib/stick";
 import { addUser, call, collectErrors, signedInPage } from "./fixtures";
 
 let who = "";
@@ -62,4 +63,60 @@ test("a browser without the folder picker gets the image to download instead", a
 	);
 	expect(response.status()).toBe(200);
 	expect((await response.body()).length).toBe(3_096_576);
+});
+
+const WINDOWS_UA =
+	"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+const MAC_UA =
+	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+test("the terminal commands open on this computer's OS and fill in the stick", async ({
+	browser,
+}) => {
+	const page = await signedInPage(browser, who, "/", { userAgent: WINDOWS_UA });
+	const errors = collectErrors(page);
+	await page.goto("/stick");
+	await expect(page.getByRole("tab", { name: /Windows/ })).toHaveAttribute(
+		"aria-selected",
+		"true",
+	);
+	await expect(page.getByRole("tab", { name: /Windows/ })).toContainText(
+		"this computer",
+	);
+	const last = page.getByTestId("stick-command").last();
+	await expect(last).toContainText("-DestinationPath X:\\");
+	await page.getByLabel("Drive letter").fill("c");
+	await expect(page.getByText("C is Windows itself")).toBeVisible();
+	await page.getByLabel("Drive letter").fill("e");
+	await expect(last).toContainText("-DestinationPath E:\\ -Force");
+	await expect(page.getByTestId("stick-command").first()).toContainText(
+		`Invoke-WebRequest ${new URL(page.url()).origin}/ha-fleet-usb.zip`,
+	);
+
+	const zip = await page.request.get("/ha-fleet-usb.zip");
+	expect(zip.status()).toBe(200);
+	expect(zip.headers()["content-type"]).toBe("application/zip");
+	const { createHash } = await import("node:crypto");
+	expect(
+		createHash("sha256")
+			.update(await zip.body())
+			.digest("hex"),
+	).toBe(STICK_ZIP.sha256);
+
+	await page.getByRole("tab", { name: "macOS" }).click();
+	await page.getByLabel("Disk number").fill("4");
+	await expect(last).toContainText("of=/dev/rdisk4 bs=4m");
+	expect(errors).toEqual([]);
+});
+
+test("a Mac opens on the macOS tab", async ({ browser }) => {
+	const page = await signedInPage(browser, who, "/", { userAgent: MAC_UA });
+	await page.goto("/stick");
+	await expect(page.getByRole("tab", { name: /macOS/ })).toHaveAttribute(
+		"aria-selected",
+		"true",
+	);
+	await expect(page.getByTestId("stick-command").first()).toContainText(
+		"shasum -a 256 -c",
+	);
 });
