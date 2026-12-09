@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 
 import { app } from "../src/app.config";
-import { STICK_ZIP } from "../src/lib/stick";
 import { addUser, call, collectErrors, signedInPage } from "./fixtures";
 
 let who = "";
@@ -70,42 +69,31 @@ const WINDOWS_UA =
 const MAC_UA =
 	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-test("the terminal commands open on this computer's OS and fill in the stick", async ({
+test("the format commands open on this computer's OS and fill in the stick", async ({
 	browser,
 }) => {
 	const page = await signedInPage(browser, who, "/", { userAgent: WINDOWS_UA });
 	const errors = collectErrors(page);
 	await page.goto("/stick");
-	await expect(page.getByRole("tab", { name: /Windows/ })).toHaveAttribute(
-		"aria-selected",
-		"true",
-	);
-	await expect(page.getByRole("tab", { name: /Windows/ })).toContainText(
-		"this computer",
-	);
-	const last = page.getByTestId("stick-command").last();
-	await expect(last).toContainText("-DestinationPath X:\\");
-	await page.getByLabel("Drive letter").fill("c");
-	await expect(page.getByText("C is Windows itself")).toBeVisible();
-	await page.getByLabel("Drive letter").fill("e");
-	await expect(last).toContainText("-DestinationPath E:\\ -Force");
-	await expect(page.getByTestId("stick-command").first()).toContainText(
-		`Invoke-WebRequest ${new URL(page.url()).origin}/ha-fleet-usb.zip`,
-	);
-
-	const zip = await page.request.get("/ha-fleet-usb.zip");
-	expect(zip.status()).toBe(200);
-	expect(zip.headers()["content-type"]).toBe("application/zip");
-	const { createHash } = await import("node:crypto");
-	expect(
-		createHash("sha256")
-			.update(await zip.body())
-			.digest("hex"),
-	).toBe(STICK_ZIP.sha256);
+	const windows = page.getByRole("tab", { name: /Windows/ });
+	await expect(windows).toHaveAttribute("aria-selected", "true");
+	await expect(windows).toContainText("this computer");
+	const format = page.getByTestId("stick-command").last();
+	const copy = page.getByRole("button", { name: "Copy" }).last();
+	await expect(format).toContainText("$n = N;");
+	await expect(copy).toBeDisabled();
+	await page.getByLabel("Disk number").fill("0");
+	await expect(page.getByText("Disk 0 is Windows' own disk")).toBeVisible();
+	await page.getByLabel("Disk number").fill("2");
+	await expect(format).toContainText("$n = 2;");
+	await expect(format).toContainText("Format-Volume -FileSystem FAT32");
+	await expect(copy).toBeEnabled();
 
 	await page.getByRole("tab", { name: "macOS" }).click();
 	await page.getByLabel("Disk number").fill("4");
-	await expect(last).toContainText("of=/dev/rdisk4 bs=4m");
+	await expect(format).toContainText(
+		"diskutil eraseDisk FAT32 HAFLEET MBRFormat /dev/disk4",
+	);
 	expect(errors).toEqual([]);
 });
 
@@ -116,7 +104,7 @@ test("a Mac opens on the macOS tab", async ({ browser }) => {
 		"aria-selected",
 		"true",
 	);
-	await expect(page.getByTestId("stick-command").first()).toContainText(
-		"shasum -a 256 -c",
+	await expect(page.getByTestId("stick-command").first()).toHaveText(
+		"diskutil list external physical",
 	);
 });

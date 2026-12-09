@@ -1,23 +1,21 @@
 import { useEffect, useId, useState } from "react";
 
-import { Section } from "#/components/fleet";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import {
+	formatCommands,
 	osFromUserAgent,
 	STICK_OSES,
 	STICK_TARGET,
 	type StickOs,
-	stickCommands,
 	validTarget,
 } from "#/lib/stick-commands";
 import { cn } from "#/lib/utils";
 
-/** Commands to paste in a terminal, one tab per OS; this browser's OS is picked first. */
-export function StickTerminal() {
+/** Commands that format the stick as FAT32, one tab per OS; this browser's OS is picked first. */
+export function StickFormat() {
 	const [detected, setDetected] = useState<StickOs | null>(null);
 	const [os, setOs] = useState<StickOs>("mac");
-	const [origin, setOrigin] = useState("");
 	const [targets, setTargets] = useState<Record<StickOs, string>>({
 		mac: "",
 		linux: "",
@@ -27,16 +25,15 @@ export function StickTerminal() {
 		const found = osFromUserAgent(navigator.userAgent);
 		setDetected(found);
 		setOs(found);
-		setOrigin(window.location.origin);
 	}, []);
 
 	const target = targets[os];
-	const steps = stickCommands(os, origin, target);
+	const steps = formatCommands(os, target);
 	const shell = STICK_OSES.find((o) => o.id === os)?.shell ?? "a terminal";
 	const inputId = useId();
 
 	return (
-		<Section title="Or write it from a terminal">
+		<div className="flex flex-col gap-3 rounded-md border p-3">
 			<div role="tablist" className="flex flex-wrap gap-1 border-b">
 				{STICK_OSES.map((o) => (
 					<button
@@ -64,16 +61,11 @@ export function StickTerminal() {
 			<div role="tabpanel" className="flex flex-col gap-3">
 				<p className="text-sm text-muted-foreground">
 					Plug in the stick, open {shell} and paste each command.
-					{os === "windows"
-						? " The stick must be FAT32; its other files stay."
-						: " The stick can be in any format."}
 				</p>
 				<ol className="flex flex-col gap-3">
 					{steps.map((step, i) => (
 						<li key={step.title} className="flex flex-col gap-1.5">
-							<span className="text-sm font-medium">
-								{i + 1}. {step.title}
-							</span>
+							<span className="text-sm font-medium">{step.title}</span>
 							{i === steps.length - 1 ? (
 								<TargetInput
 									id={inputId}
@@ -95,7 +87,7 @@ export function StickTerminal() {
 					))}
 				</ol>
 			</div>
-		</Section>
+		</div>
 	);
 }
 
@@ -110,7 +102,7 @@ function TargetInput({
 	value: string;
 	onChange: (value: string) => void;
 }) {
-	const { label, placeholder } = STICK_TARGET[os];
+	const { label, placeholder, hint } = STICK_TARGET[os];
 	const invalid = value !== "" && !validTarget(os, value);
 	return (
 		<div className="flex flex-wrap items-center gap-2">
@@ -129,11 +121,7 @@ function TargetInput({
 			/>
 			{invalid ? (
 				<span role="alert" className="text-xs text-destructive">
-					{os === "mac"
-						? "Type the number only, such as 4. Disk 0 is the Mac's own disk."
-						: os === "linux"
-							? "Type the disk, not a partition, such as sdb."
-							: "Type one letter, such as E. C is Windows itself."}
+					{hint}
 				</span>
 			) : null}
 		</div>

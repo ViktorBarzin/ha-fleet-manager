@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { Section } from "#/components/fleet";
-import { StickTerminal } from "#/components/stick-terminal";
+import { StickFormat } from "#/components/stick-format";
 import { Button } from "#/components/ui/button";
 import {
 	STICK_IMAGE,
@@ -101,10 +101,14 @@ function StickPage() {
 			</div>
 
 			<Section title="Write it from this browser">
-				<ol className="list-decimal space-y-1 pl-5 text-sm">
-					<li>
-						Plug in a USB stick formatted as FAT32. Any size works. Its files
-						stay; only the boot files are replaced.
+				<ol className="list-decimal space-y-3 pl-5 text-sm">
+					<li className="flex flex-col gap-2">
+						<span>
+							Format the stick as FAT32. A stick that is FAT32 already can skip
+							this and keeps its files. Sticks of 64 GB and more usually come as
+							exFAT, which the Box cannot boot.
+						</span>
+						<StickFormat />
 					</li>
 					<li>
 						Click Write to stick. Pick the stick itself, not a folder on it, and
@@ -124,15 +128,7 @@ function StickPage() {
 						computer, or write the image below.
 					</p>
 				) : null}
-				<p className="text-xs text-muted-foreground">
-					Sticks of 64 GB and more often come formatted as exFAT, which the Box
-					cannot boot. Format it first: on a Mac, Disk Utility, Erase, MS-DOS
-					(FAT); on Windows, Format, FAT32, which Windows offers on sticks up to
-					32 GB.
-				</p>
 			</Section>
-
-			<StickTerminal />
 
 			<Section title="Or write the image with an app">
 				<p className="text-sm">

@@ -10,7 +10,6 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as FleetRouteImport } from './routes/_fleet'
-import { Route as HaFleetUsbDotzipRouteImport } from './routes/ha-fleet-usb[.]zip'
 import { Route as HealthzRouteImport } from './routes/healthz'
 import { Route as PendingRouteImport } from './routes/pending'
 import { Route as FleetIndexRouteImport } from './routes/_fleet/index'
@@ -28,11 +27,6 @@ import { Route as ApiAuthStartRouteImport } from './routes/api/auth/start'
 
 const FleetRoute = FleetRouteImport.update({
   id: '/_fleet',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const HaFleetUsbDotzipRoute = HaFleetUsbDotzipRouteImport.update({
-  id: '/ha-fleet-usb.zip',
-  path: '/ha-fleet-usb.zip',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HealthzRoute = HealthzRouteImport.update({
@@ -108,7 +102,6 @@ const ApiAuthStartRoute = ApiAuthStartRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof FleetIndexRoute
-  '/ha-fleet-usb.zip': typeof HaFleetUsbDotzipRoute
   '/healthz': typeof HealthzRoute
   '/pending': typeof PendingRoute
   '/connections': typeof FleetConnectionsRoute
@@ -124,7 +117,6 @@ export interface FileRoutesByFullPath {
   '/api/auth/start': typeof ApiAuthStartRoute
 }
 export interface FileRoutesByTo {
-  '/ha-fleet-usb.zip': typeof HaFleetUsbDotzipRoute
   '/healthz': typeof HealthzRoute
   '/pending': typeof PendingRoute
   '/connections': typeof FleetConnectionsRoute
@@ -143,7 +135,6 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_fleet': typeof FleetRouteWithChildren
-  '/ha-fleet-usb.zip': typeof HaFleetUsbDotzipRoute
   '/healthz': typeof HealthzRoute
   '/pending': typeof PendingRoute
   '/_fleet/connections': typeof FleetConnectionsRoute
@@ -163,7 +154,6 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
-    | '/ha-fleet-usb.zip'
     | '/healthz'
     | '/pending'
     | '/connections'
@@ -179,7 +169,6 @@ export interface FileRouteTypes {
     | '/api/auth/start'
   fileRoutesByTo: FileRoutesByTo
   to:
-    | '/ha-fleet-usb.zip'
     | '/healthz'
     | '/pending'
     | '/connections'
@@ -197,7 +186,6 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/_fleet'
-    | '/ha-fleet-usb.zip'
     | '/healthz'
     | '/pending'
     | '/_fleet/connections'
@@ -216,7 +204,6 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   FleetRoute: typeof FleetRouteWithChildren
-  HaFleetUsbDotzipRoute: typeof HaFleetUsbDotzipRoute
   HealthzRoute: typeof HealthzRoute
   PendingRoute: typeof PendingRoute
   ApiEventsRoute: typeof ApiEventsRoute
@@ -233,13 +220,6 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof FleetRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/ha-fleet-usb.zip': {
-      id: '/ha-fleet-usb.zip'
-      path: '/ha-fleet-usb.zip'
-      fullPath: '/ha-fleet-usb.zip'
-      preLoaderRoute: typeof HaFleetUsbDotzipRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/healthz': {
@@ -367,7 +347,6 @@ const FleetRouteWithChildren = FleetRoute._addFileChildren(FleetRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   FleetRoute: FleetRouteWithChildren,
-  HaFleetUsbDotzipRoute: HaFleetUsbDotzipRoute,
   HealthzRoute: HealthzRoute,
   PendingRoute: PendingRoute,
   ApiEventsRoute: ApiEventsRoute,

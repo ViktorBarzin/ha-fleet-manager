@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { STICK_IMAGE, STICK_ZIP } from "./stick";
-import { osFromUserAgent, stickCommands, validTarget } from "./stick-commands";
-
-const ORIGIN = "https://ha-fleet.example.com";
+import { formatCommands, osFromUserAgent, validTarget } from "./stick-commands";
 
 describe("osFromUserAgent", () => {
 	test.each([
@@ -27,60 +24,51 @@ describe("osFromUserAgent", () => {
 });
 
 describe("validTarget", () => {
-	test("takes a disk number on a Mac, a disk name on Linux, a drive letter on Windows", () => {
+	test("takes a disk number on a Mac and Windows, a disk name on Linux, never the system disk", () => {
 		expect(validTarget("mac", "4")).toBe(true);
 		expect(validTarget("mac", "/dev/disk4")).toBe(false);
 		expect(validTarget("mac", "0")).toBe(false);
+		expect(validTarget("windows", "2")).toBe(true);
+		expect(validTarget("windows", "0")).toBe(false);
+		expect(validTarget("windows", "E")).toBe(false);
 		expect(validTarget("linux", "sdb")).toBe(true);
 		expect(validTarget("linux", "sdb1")).toBe(false);
 		expect(validTarget("linux", "sda; rm -rf ~")).toBe(false);
-		expect(validTarget("windows", "E")).toBe(true);
-		expect(validTarget("windows", "C")).toBe(false);
-		expect(validTarget("windows", "EF")).toBe(false);
 	});
 });
 
-describe("stickCommands", () => {
-	test("on a Mac: download and check the image, find the disk, write it raw", () => {
-		const steps = stickCommands("mac", ORIGIN, "4");
-		const all = steps.map((s) => s.command).join("\n");
-		expect(all).toContain(`curl -fLO ${ORIGIN}${STICK_IMAGE.url}`);
-		expect(all).toContain(
-			`echo "${STICK_IMAGE.sha256}  ${STICK_IMAGE.fileName}" | shasum -a 256 -c`,
-		);
-		expect(all).toContain("diskutil list external physical");
-		expect(steps.at(-1)?.command).toBe(
-			"cd ~/Downloads && diskutil unmountDisk /dev/disk4 && sudo dd if=ha-fleet-usb.img of=/dev/rdisk4 bs=4m && diskutil eject /dev/disk4",
+describe("formatCommands", () => {
+	test("on a Mac: find the disk, then erase it as FAT32 only if it is on USB", () => {
+		const [find, format] = formatCommands("mac", "4");
+		expect(find?.command).toBe("diskutil list external physical");
+		expect(format?.command).toBe(
+			"if diskutil info /dev/disk4 | grep -q 'Protocol: *USB'; then diskutil eraseDisk FAT32 HAFLEET MBRFormat /dev/disk4; else echo 'disk4 is not a USB disk'; fi",
 		);
 	});
 
-	test("on Linux: the same with lsblk and dd", () => {
-		const last = stickCommands("linux", ORIGIN, "sdb").at(-1)?.command;
-		expect(last).toBe(
-			"cd ~/Downloads && sudo umount /dev/sdb* 2>/dev/null; sudo dd if=ha-fleet-usb.img of=/dev/sdb bs=4M conv=fsync status=progress && sync",
+	test("on Linux: one FAT32 partition over the whole stick, only if it is on USB", () => {
+		const [find, format] = formatCommands("linux", "sdb");
+		expect(find?.command).toBe("lsblk -d -o NAME,SIZE,TRAN,MODEL");
+		expect(format?.command).toBe(
+			"if [ \"$(lsblk -dno TRAN /dev/sdb)\" = usb ]; then sudo umount /dev/sdb* 2>/dev/null; printf 'label: dos\\ntype=c\\n' | sudo sfdisk --wipe always /dev/sdb && sudo mkfs.vfat -F 32 -n HAFLEET /dev/sdb1; else echo 'sdb is not a USB disk'; fi",
 		);
 	});
 
-	test("on Windows: download and check the zip, find the drive, unpack it onto the stick", () => {
-		const steps = stickCommands("windows", ORIGIN, "e");
-		expect(steps[0]?.command).toContain(
-			`Invoke-WebRequest ${ORIGIN}${STICK_ZIP.url} -OutFile ${STICK_ZIP.fileName} -UseBasicParsing`,
+	test("on Windows: a FAT32 partition of up to 32 GB, only if the disk is on USB", () => {
+		const [find, format] = formatCommands("windows", "2");
+		expect(find?.command).toBe(
+			"Get-Disk | Where-Object BusType -eq USB | Format-Table Number, FriendlyName, Size",
 		);
-		expect(steps[0]?.command).toContain(STICK_ZIP.sha256);
-		expect(steps.at(-1)?.command).toBe(
-			"cd $HOME\\Downloads; Expand-Archive ha-fleet-usb.zip -DestinationPath E:\\ -Force",
+		expect(format?.command).toBe(
+			"$n = 2; if ((Get-Disk -Number $n).BusType -ne 'USB') { \"Disk $n is not a USB disk\" } else { Clear-Disk -Number $n -RemoveData -RemoveOEM -Confirm:$false; Initialize-Disk -Number $n -PartitionStyle MBR; $size = [Math]::Min((Get-Disk -Number $n).LargestFreeExtent, 32GB); New-Partition -DiskNumber $n -Size $size -AssignDriveLetter | Format-Volume -FileSystem FAT32 -NewFileSystemLabel HAFLEET -Confirm:$false }",
 		);
 	});
 
-	test("an unusable target leaves a placeholder, never a half-typed device", () => {
-		expect(stickCommands("mac", ORIGIN, "").at(-1)?.command).toContain(
-			"/dev/rdiskN ",
+	test("an unusable target leaves a placeholder, never a half-typed disk", () => {
+		expect(formatCommands("mac", "").at(-1)?.command).toContain("/dev/diskN;");
+		expect(formatCommands("linux", "sda; x").at(-1)?.command).toContain(
+			"/dev/sdX)",
 		);
-		expect(stickCommands("linux", ORIGIN, "sda; x").at(-1)?.command).toContain(
-			"of=/dev/sdX ",
-		);
-		expect(stickCommands("windows", ORIGIN, "").at(-1)?.command).toContain(
-			"-DestinationPath X:\\",
-		);
+		expect(formatCommands("windows", "0").at(-1)?.command).toContain("$n = N;");
 	});
 });
