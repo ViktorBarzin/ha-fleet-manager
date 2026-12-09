@@ -132,6 +132,21 @@ describe.skipIf(!adminUrl)("storeStatus", () => {
 		expect(rows[0]?.payload).toEqual(next);
 	});
 
+	test("an offline Box keeps its last Run and reports only that it went offline", async () => {
+		await storeStatus(t.db, [site("site-1")], t0, true);
+		const offline = site("site-1", {
+			online: false,
+			run: null,
+			error: "offline on the VPN",
+		});
+		const changes = await storeStatus(t.db, [offline], t1, true);
+		expect(changes).toEqual([
+			{ slug: "site-1", changes: ["online -> offline"] },
+		]);
+		const [row] = await t.db.select().from(siteStatus);
+		expect(row?.payload).toEqual({ ...offline, run: site("site-1").run });
+	});
+
 	test("a Site gone from a complete answer is dropped; from a partial one it stays", async () => {
 		await storeStatus(t.db, [site("site-1"), site("site-2")], t0, true);
 		await storeStatus(t.db, [site("site-1")], t1, false);

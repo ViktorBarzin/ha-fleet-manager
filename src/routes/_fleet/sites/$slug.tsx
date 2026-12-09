@@ -13,7 +13,7 @@ import {
 } from "#/components/fleet";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
-import { KIND_LABELS, shortRelease } from "#/lib/fleet";
+import { KIND_LABELS, shortRelease, siteHostname } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import {
 	getSiteEvents,
@@ -142,10 +142,12 @@ function SitePage() {
 						onClick={() => action.mutate("move")}
 						disabled={action.isPending || !next}
 						title={
-							next ? `Move to ${next.domain}` : "Save a next Connection first"
+							next
+								? `Move to ${siteHostname(next, slug)}`
+								: "Save a next Connection first"
 						}
 					>
-						{next ? `Move to ${next.domain}` : "Move"}
+						{next ? `Move to ${siteHostname(next, slug)}` : "Move"}
 					</Button>
 				</div>
 				{queued ? (

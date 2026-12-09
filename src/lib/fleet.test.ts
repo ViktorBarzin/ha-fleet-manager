@@ -5,6 +5,7 @@ import {
 	parseRequest,
 	requestColumns,
 	saveConnectionInput,
+	siteHostname,
 	siteStatus,
 } from "./fleet";
 
@@ -189,4 +190,20 @@ describe("siteStatus", () => {
 		).toBe(false);
 		expect(siteStatus.safeParse({ ...good, slug: "<x>" }).success).toBe(false);
 	});
+});
+
+test("siteHostname tells two Connections on one domain apart", () => {
+	const view = { account_id: ID, zone_id: ID, domain: "example.com" };
+	expect(
+		siteHostname(
+			{ ...view, slot: "a", state: "current", host_prefix: "fleet-" },
+			"site-1",
+		),
+	).toBe("fleet-site-1.example.com");
+	expect(
+		siteHostname(
+			{ ...view, slot: "b", state: "next", host_prefix: "" },
+			"site-1",
+		),
+	).toBe("site-1.example.com");
 });

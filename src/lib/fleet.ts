@@ -243,6 +243,11 @@ export const connectionView = z.object({
 });
 export type ConnectionView = z.infer<typeof connectionView>;
 
+/** The hostname a Site gets on a Connection, as the CLI builds it. */
+export function siteHostname(connection: ConnectionView, slug: string): string {
+	return `${connection.host_prefix}${slug}.${connection.domain}`;
+}
+
 /** The first 7 characters of a Release, as git shows it. */
 export function shortRelease(release: string | null | undefined): string {
 	return release ? release.slice(0, 7) : "";

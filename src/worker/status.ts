@@ -69,7 +69,7 @@ export interface SiteChange {
 
 /**
  * Store one poll. Returns the Sites whose result, Release, online state or
- * HA version changed. `complete` is false when an element was dropped: then
+ * HA version changed. A Site polled with no Run keeps the Run stored before. `complete` is false when an element was dropped: then
  * no row is deleted, since the dropped one may be a Site that still exists.
  */
 export async function storeStatus(
@@ -91,8 +91,13 @@ export async function storeStatus(
 					).map((row) => [row.slug, row]),
 		);
 		const changed: SiteChange[] = [];
-		for (const site of sites) {
-			const before = previous.get(site.slug);
+		for (const polled of sites) {
+			const before = previous.get(polled.slug);
+			// A Box that is offline reports no Run; its last one still stands.
+			const site: SiteStatus =
+				polled.run === null && before?.payload.run
+					? { ...polled, run: before.payload.run }
+					: polled;
 			const changes = statusChanges(before?.payload ?? null, site);
 			if (changes.length > 0) changed.push({ slug: site.slug, changes });
 			const changedAt = before && changes.length === 0 ? before.changedAt : now;

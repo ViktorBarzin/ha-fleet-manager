@@ -174,9 +174,9 @@ function SaveConnection({ hasNext }: { hasNext: boolean }) {
 				The first Connection becomes current; a later one becomes next. The
 				worker checks that the zone is in the account and that its rate-limit
 				rules are free, and refuses a Connection any Site still uses. The API
-				token needs Tunnel edit, DNS edit and zone rulesets edit on this zone
-				only. It goes to Vault and is never shown again. Saving needs a sign-in
-				within the last 10 minutes.
+				token needs Account: Cloudflare Tunnel Edit, and Zone: DNS Edit, Zone
+				WAF Edit and Zone Read on this zone only. It goes to Vault and is never
+				shown again. Saving needs a sign-in within the last 10 minutes.
 			</p>
 			<form className="grid gap-3 md:grid-cols-2" onSubmit={submit} noValidate>
 				<Field id="domain" label="Domain" error={errors.domain}>
