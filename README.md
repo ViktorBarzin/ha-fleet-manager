@@ -29,6 +29,10 @@ row. The worker holds the admin keys. Plan:
 | Connections `/connections` | the current and the next Connection by domain; Save connection (the API token goes on the worker's stdin, then is erased from the row), Move every Site, Promote |
 | History `/history` | every Request, newest first, with its output |
 
+The header has a Light and Dark switch. The app is light unless Dark is
+picked; the choice is kept per browser (`src/lib/theme.ts`), and a head
+script applies it before the first paint.
+
 A Stage comes from what the app already has: the Site's plan, its newest
 Enroll Request, the boot server's entry for its Service tag
 (`GET /api/admin/entries`, read token) and its events, and the last status

@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 
 import { app } from "#/app.config";
 import { Telemetry } from "#/components/telemetry";
+import { THEME_SCRIPT } from "#/lib/theme";
 import { getTelemetrySettings } from "#/server/telemetry.functions";
 import appCss from "../styles.css?url";
 
@@ -27,6 +28,7 @@ export const Route = createRootRouteWithContext<RouterContext>()({
 			{ rel: "stylesheet", href: appCss },
 			{ rel: "icon", href: "/favicon.ico" },
 		],
+		scripts: [{ children: THEME_SCRIPT }],
 	}),
 	// Telemetry settings, once per document load (sign-in reloads the page).
 	loader: () => getTelemetrySettings(),
@@ -46,7 +48,7 @@ function Root() {
 
 function RootDocument({ children }: { children: ReactNode }) {
 	return (
-		<html lang="en">
+		<html lang="en" suppressHydrationWarning>
 			<head>
 				<HeadContent />
 			</head>

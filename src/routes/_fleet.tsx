@@ -8,6 +8,7 @@ import {
 import { useRealtimeInvalidation } from "@viktorbarzin/realtime/react";
 
 import { app } from "#/app.config";
+import { ThemeSwitch } from "#/components/theme-switch";
 import { Button } from "#/components/ui/button";
 import { getAccessStatus } from "#/server/access.functions";
 
@@ -72,7 +73,8 @@ function FleetLayout() {
 						))}
 					</nav>
 				</div>
-				<span className="flex min-w-0 items-baseline gap-3 text-sm text-muted-foreground">
+				<span className="flex min-w-0 items-center gap-3 text-sm text-muted-foreground">
+					<ThemeSwitch />
 					<span className="break-all" data-testid="username">
 						{status.username}
 					</span>

@@ -1,7 +1,8 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-@custom-variant dark (@media (prefers-color-scheme: dark));
+/* Dark only when the person picked it (src/lib/theme.ts), never from the system. */
+@custom-variant dark (&:where(.dark, .dark *));
 
 /* shadcn/ui tokens (zinc). */
 :root {
@@ -21,25 +22,25 @@
 	--input: #e4e4e7;
 	--ring: #a1a1aa;
 	--radius: 0.5rem;
+	color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-	:root {
-		--background: #09090b;
-		--foreground: #fafafa;
-		--primary: #fafafa;
-		--primary-foreground: #18181b;
-		--secondary: #27272a;
-		--secondary-foreground: #fafafa;
-		--muted: #27272a;
-		--muted-foreground: #a1a1aa;
-		--accent: #27272a;
-		--accent-foreground: #fafafa;
-		--destructive: #ef4444;
-		--border: #27272a;
-		--input: #27272a;
-		--ring: #52525b;
-	}
+:root.dark {
+	color-scheme: dark;
+	--background: #09090b;
+	--foreground: #fafafa;
+	--primary: #fafafa;
+	--primary-foreground: #18181b;
+	--secondary: #27272a;
+	--secondary-foreground: #fafafa;
+	--muted: #27272a;
+	--muted-foreground: #a1a1aa;
+	--accent: #27272a;
+	--accent-foreground: #fafafa;
+	--destructive: #ef4444;
+	--border: #27272a;
+	--input: #27272a;
+	--ring: #52525b;
 }
 
 @theme inline {
