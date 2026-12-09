@@ -60,7 +60,7 @@ export function stickCommands(
 		return [
 			{
 				title: "Download the stick's files and check them",
-				command: `cd $HOME\\Downloads; Invoke-WebRequest ${origin}${STICK_ZIP.url} -OutFile ${STICK_ZIP.fileName}; if ((Get-FileHash ${STICK_ZIP.fileName}).Hash -eq '${STICK_ZIP.sha256}') { 'OK' } else { 'Wrong file: download it again' }`,
+				command: `cd $HOME\\Downloads; Invoke-WebRequest ${origin}${STICK_ZIP.url} -OutFile ${STICK_ZIP.fileName} -UseBasicParsing; if ((Get-FileHash ${STICK_ZIP.fileName}).Hash -eq '${STICK_ZIP.sha256}') { 'OK' } else { 'Wrong file: download it again' }`,
 				expect: "It prints OK.",
 			},
 			{

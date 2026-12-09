@@ -64,7 +64,7 @@ describe("stickCommands", () => {
 	test("on Windows: download and check the zip, find the drive, unpack it onto the stick", () => {
 		const steps = stickCommands("windows", ORIGIN, "e");
 		expect(steps[0]?.command).toContain(
-			`Invoke-WebRequest ${ORIGIN}${STICK_ZIP.url} -OutFile ${STICK_ZIP.fileName}`,
+			`Invoke-WebRequest ${ORIGIN}${STICK_ZIP.url} -OutFile ${STICK_ZIP.fileName} -UseBasicParsing`,
 		);
 		expect(steps[0]?.command).toContain(STICK_ZIP.sha256);
 		expect(steps.at(-1)?.command).toBe(
