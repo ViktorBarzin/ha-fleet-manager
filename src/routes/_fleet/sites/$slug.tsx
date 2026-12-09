@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
 import { useState } from "react";
@@ -11,11 +11,21 @@ import {
 	Section,
 	When,
 } from "#/components/fleet";
+import { Timeline } from "#/components/stages";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
-import { KIND_LABELS, shortRelease, siteHostname } from "#/lib/fleet";
-import { fleetKeys } from "#/lib/query-keys";
 import {
+	enrollInput,
+	KIND_LABELS,
+	type PlanView,
+	shortRelease,
+	siteHostname,
+} from "#/lib/fleet";
+import { fleetKeys } from "#/lib/query-keys";
+import { type Stage, siteStage } from "#/lib/stages";
+import {
+	dropPlan,
+	enrollPlanned,
 	getSiteEvents,
 	getSitePage,
 	moveSite,
@@ -43,6 +53,8 @@ function SitePage() {
 	const events = useQuery({
 		queryKey: fleetKeys.events(slug),
 		queryFn: () => getSiteEvents({ data: { slug } }),
+		// The boot server has no push, so an install in progress moves on a poll.
+		refetchInterval: 30_000,
 	});
 	const [queued, setQueued] = useState<string | null>(null);
 	const action = useMutation({
@@ -70,20 +82,44 @@ function SitePage() {
 	if (page.isPending)
 		return <p className="text-muted-foreground">Loading...</p>;
 	if (page.isError) return <ErrorNote error={page.error} />;
-	const { site, history, connections } = page.data;
+	const { site, plan, enroll, history, connections } = page.data;
 	const next = connections.find((c) => c.state === "next");
 	const status = site?.status;
+	const boot = events.data?.ok ? events.data : null;
+	const stage = siteStage({
+		now: new Date(),
+		plan,
+		enroll,
+		entry: boot?.entry ?? null,
+		events: boot?.events ?? null,
+		status: status ?? null,
+	});
+	const header = (
+		<div className="flex flex-wrap items-baseline gap-3">
+			<Link to="/" className="text-sm text-muted-foreground underline">
+				Fleet
+			</Link>
+			<h2 className="text-lg font-semibold" data-testid="site-slug">
+				{slug}
+			</h2>
+		</div>
+	);
+
+	if (!status && plan)
+		return (
+			<main className="flex flex-col gap-4">
+				{header}
+				<Progress stage={stage} />
+				<PlanSection plan={plan} />
+				<RequestList history={history} />
+			</main>
+		);
 
 	return (
 		<main className="flex flex-col gap-4">
-			<div className="flex flex-wrap items-baseline gap-3">
-				<Link to="/" className="text-sm text-muted-foreground underline">
-					Fleet
-				</Link>
-				<h2 className="text-lg font-semibold" data-testid="site-slug">
-					{slug}
-				</h2>
-			</div>
+			{header}
+
+			<Progress stage={stage} />
 
 			<Section title="Status">
 				{status ? (
@@ -184,27 +220,7 @@ function SitePage() {
 				)}
 			</Section>
 
-			<Section title="Requests">
-				{history.length === 0 ? (
-					<p className="text-sm text-muted-foreground">None yet.</p>
-				) : (
-					<ul className="flex flex-col gap-1 text-sm">
-						{history.map((r) => (
-							<li key={r.id} className="flex flex-wrap items-center gap-3">
-								<span className="w-28 text-muted-foreground">
-									<When iso={r.createdAt} />
-								</span>
-								<span className="font-medium">{KIND_LABELS[r.kind]}</span>
-								<RequestStateBadge state={r.state} />
-								<span className="text-muted-foreground">{r.requestedBy}</span>
-							</li>
-						))}
-					</ul>
-				)}
-				<Link to="/history" className="text-sm underline">
-					All Requests and their output
-				</Link>
-			</Section>
+			<RequestList history={history} />
 
 			<RemoveSite slug={slug} />
 		</main>
@@ -326,6 +342,164 @@ function RemoveSite({ slug }: { slug: string }) {
 				</output>
 			) : null}
 			<ErrorNote error={remove.error} />
+		</Section>
+	);
+}
+
+type History = Awaited<ReturnType<typeof getSitePage>>["history"];
+
+function RequestList({ history }: { history: History }) {
+	return (
+		<Section title="Requests">
+			{history.length === 0 ? (
+				<p className="text-sm text-muted-foreground">None yet.</p>
+			) : (
+				<ul className="flex flex-col gap-1 text-sm">
+					{history.map((r) => (
+						<li key={r.id} className="flex flex-wrap items-center gap-3">
+							<span className="w-28 text-muted-foreground">
+								<When iso={r.createdAt} />
+							</span>
+							<span className="font-medium">{KIND_LABELS[r.kind]}</span>
+							<RequestStateBadge state={r.state} />
+							<span className="text-muted-foreground">{r.requestedBy}</span>
+						</li>
+					))}
+				</ul>
+			)}
+			<Link to="/history" className="text-sm underline">
+				All Requests and their output
+			</Link>
+		</Section>
+	);
+}
+
+/** The Site's six steps, each with its time, and what happens now. */
+function Progress({ stage }: { stage: Stage }) {
+	return (
+		<Section
+			title="Progress"
+			actions={
+				<Link to="/how" className="text-sm text-muted-foreground underline">
+					How it works
+				</Link>
+			}
+		>
+			<Timeline stage={stage} />
+		</Section>
+	);
+}
+
+/** A planned Site: type the Service tag to enroll it, or forget the plan. */
+function PlanSection({ plan }: { plan: PlanView }) {
+	const [tag, setTag] = useState("");
+	const [error, setError] = useState<string | null>(null);
+	// The realtime event skips the tab that caused it, so this tab refetches here.
+	const queryClient = useQueryClient();
+	const refetch = () =>
+		Promise.all([
+			queryClient.invalidateQueries({ queryKey: fleetKeys.sites }),
+			queryClient.invalidateQueries({ queryKey: fleetKeys.events(plan.slug) }),
+		]);
+	const enroll = useMutation({
+		mutationFn: (serviceTag: string) =>
+			enrollPlanned({
+				data: { slug: plan.slug, service_tag: serviceTag },
+				headers: headers(),
+			}),
+		onSuccess: () => {
+			setTag("");
+			return refetch();
+		},
+	});
+	const drop = useMutation({
+		mutationFn: () =>
+			dropPlan({ data: { slug: plan.slug }, headers: headers() }),
+		onSuccess: refetch,
+	});
+
+	function submit(event: React.FormEvent) {
+		event.preventDefault();
+		const parsed = enrollInput.shape.service_tag.safeParse(tag);
+		if (!parsed.success) {
+			setError(parsed.error.issues[0]?.message ?? "not a Service tag");
+			return;
+		}
+		setError(null);
+		enroll.mutate(parsed.data);
+	}
+
+	return (
+		<Section title={plan.serviceTag ? "Enrollment" : "Planned Site"}>
+			<dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-sm">
+				<dt className="text-muted-foreground">Service tag</dt>
+				<dd className="font-mono">{plan.serviceTag ?? "not yet"}</dd>
+				<dt className="text-muted-foreground">Profile</dt>
+				<dd>{plan.profile}</dd>
+				<dt className="text-muted-foreground">Location</dt>
+				<dd>{plan.location || "none"}</dd>
+				<dt className="text-muted-foreground">Time zone</dt>
+				<dd>{plan.timezone}</dd>
+				<dt className="text-muted-foreground">Planned by</dt>
+				<dd>
+					{plan.createdBy}, <When iso={plan.createdAt} />
+				</dd>
+			</dl>
+			{plan.serviceTag ? null : (
+				<form
+					className="flex flex-wrap items-end gap-2"
+					onSubmit={submit}
+					noValidate
+				>
+					<label className="flex flex-col gap-1 text-sm" htmlFor="service_tag">
+						Service tag from the label
+						<Input
+							id="service_tag"
+							value={tag}
+							onChange={(e) => {
+								setTag(e.target.value);
+								setError(null);
+							}}
+							className="w-48 font-mono"
+							aria-invalid={error ? true : undefined}
+						/>
+					</label>
+					<Button type="submit" disabled={enroll.isPending}>
+						Enroll
+					</Button>
+				</form>
+			)}
+			{error ? <p className="text-sm text-destructive">{error}</p> : null}
+			{enroll.isSuccess ? (
+				<output
+					className="text-sm text-muted-foreground"
+					data-testid="plan-enroll-queued"
+				>
+					Enroll queued.
+				</output>
+			) : null}
+			<ErrorNote error={enroll.error} />
+			{plan.serviceTag ? null : (
+				<div>
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={() => drop.mutate()}
+						disabled={drop.isPending || drop.isSuccess}
+					>
+						Delete this plan
+					</Button>
+					{drop.isSuccess ? (
+						<span className="ml-2 text-sm text-muted-foreground">
+							Deleted.{" "}
+							<Link to="/" className="underline">
+								Back to the Fleet
+							</Link>
+						</span>
+					) : null}
+					<ErrorNote error={drop.error} />
+				</div>
+			)}
 		</Section>
 	);
 }

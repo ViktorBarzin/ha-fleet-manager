@@ -3,20 +3,56 @@
  * worker does the work. Reads come from the worker's caches (site_status,
  * connections) and the Request history, which never shows an API token.
  */
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 
 import {
 	type ConnectionView,
+	type EnrollInput,
 	type FleetRequest,
+	type PlanInput,
+	type PlanView,
 	type RequestKind,
 	type RequestState,
 	requestColumns,
 	type SiteStatus,
 } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
-import { connections, requests, siteStatus } from "./db/schema.server";
+import {
+	connections,
+	plannedSites,
+	requests,
+	siteStatus,
+} from "./db/schema.server";
 import type { Db } from "./db.server";
 import { realtime } from "./realtime.server";
+
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+async function insertRequest(
+	tx: Tx,
+	who: string,
+	request: FleetRequest,
+): Promise<number> {
+	const [row] = await tx
+		.insert(requests)
+		.values({ ...requestColumns(request), requestedBy: who })
+		.returning({ id: requests.id });
+	if (!row) throw new Error("the Request was not stored");
+	return row.id;
+}
+
+/** Every open page refetches these keys; `source` is the tab that skips it. */
+function publish(
+	tx: Tx,
+	keys: readonly (readonly string[])[],
+	source: string | null,
+) {
+	return realtime.publishInTx(tx, null, {
+		type: "invalidate",
+		keys: keys.map((key) => [...key]),
+		source,
+	});
+}
 
 /** Queue one Request; every open page refetches the History. */
 export async function enqueue(
@@ -25,20 +61,136 @@ export async function enqueue(
 	request: FleetRequest,
 	source: string | null = null,
 ): Promise<number> {
-	const columns = requestColumns(request);
 	return db.transaction(async (tx) => {
-		const [row] = await tx
-			.insert(requests)
-			.values({ ...columns, requestedBy: who })
-			.returning({ id: requests.id });
-		if (!row) throw new Error("the Request was not stored");
-		await realtime.publishInTx(tx, null, {
-			type: "invalidate",
-			keys: [[...fleetKeys.requests]],
-			source,
-		});
-		return row.id;
+		const id = await insertRequest(tx, who, request);
+		await publish(tx, [fleetKeys.requests], source);
+		return id;
 	});
+}
+
+export type PlannedSite = typeof plannedSites.$inferSelect;
+
+export function planView(row: PlannedSite): PlanView {
+	return { ...row, createdAt: row.createdAt.toISOString() };
+}
+
+async function inFleet(tx: Tx, slug: string): Promise<boolean> {
+	const [row] = await tx
+		.select({ slug: siteStatus.slug })
+		.from(siteStatus)
+		.where(eq(siteStatus.slug, slug));
+	return row !== undefined;
+}
+
+/** Name a Site before its Service tag is known. */
+export async function savePlan(
+	db: Db,
+	who: string,
+	input: PlanInput,
+	source: string | null = null,
+): Promise<void> {
+	await db.transaction(async (tx) => {
+		if (await inFleet(tx, input.slug))
+			throw new Error(`${input.slug} is already in the fleet`);
+		const [row] = await tx
+			.insert(plannedSites)
+			.values({ ...input, serviceTag: null, createdBy: who })
+			.onConflictDoNothing()
+			.returning({ slug: plannedSites.slug });
+		if (!row) throw new Error(`${input.slug} is already planned`);
+		await publish(tx, [fleetKeys.sites], source);
+	});
+}
+
+/**
+ * Queue an Enroll. A Site not in the fleet yet keeps a plan with its
+ * Service tag, so the Fleet list shows it until the worker's status poll
+ * returns it.
+ */
+export async function enqueueEnroll(
+	db: Db,
+	who: string,
+	input: EnrollInput,
+	source: string | null = null,
+): Promise<number> {
+	return db.transaction(async (tx) => {
+		if (!(await inFleet(tx, input.slug))) {
+			const { service_tag, ...rest } = input;
+			await tx
+				.insert(plannedSites)
+				.values({ ...rest, serviceTag: service_tag, createdBy: who })
+				.onConflictDoUpdate({
+					target: plannedSites.slug,
+					set: { ...rest, serviceTag: service_tag },
+				});
+		}
+		const id = await insertRequest(tx, who, { kind: "enroll", ...input });
+		await publish(tx, [fleetKeys.requests, fleetKeys.sites], source);
+		return id;
+	});
+}
+
+export async function listPlans(db: Db): Promise<PlannedSite[]> {
+	return db.select().from(plannedSites).orderBy(asc(plannedSites.slug));
+}
+
+export async function getPlan(
+	db: Db,
+	slug: string,
+): Promise<PlannedSite | null> {
+	const [row] = await db
+		.select()
+		.from(plannedSites)
+		.where(eq(plannedSites.slug, slug));
+	return row ?? null;
+}
+
+export async function deletePlan(
+	db: Db,
+	slug: string,
+	source: string | null = null,
+): Promise<void> {
+	await db.transaction(async (tx) => {
+		await tx.delete(plannedSites).where(eq(plannedSites.slug, slug));
+		await publish(tx, [fleetKeys.sites], source);
+	});
+}
+
+export interface EnrollState {
+	state: RequestState;
+	/** When it last moved: finished, started or queued. */
+	at: string;
+}
+
+/** The newest Enroll Request of each slug given. */
+export async function latestEnrolls(
+	db: Db,
+	slugs: string[],
+): Promise<Map<string, EnrollState>> {
+	if (slugs.length === 0) return new Map();
+	const rows = await db
+		.selectDistinctOn([requests.slug], {
+			slug: requests.slug,
+			state: requests.state,
+			at: sql<Date>`coalesce(${requests.finishedAt}, ${requests.startedAt}, ${requests.createdAt})`.mapWith(
+				(value: string | Date) => new Date(value),
+			),
+		})
+		.from(requests)
+		.where(and(eq(requests.kind, "enroll"), inArray(requests.slug, slugs)))
+		.orderBy(requests.slug, desc(requests.id));
+	return new Map(
+		rows.flatMap((row) =>
+			row.slug === null
+				? []
+				: [
+						[
+							row.slug,
+							{ state: row.state as RequestState, at: row.at.toISOString() },
+						] as const,
+					],
+		),
+	);
 }
 
 export interface SiteView {

@@ -8,7 +8,11 @@ import {
 } from "bun:test";
 
 import type { ConnectionView, SiteStatus } from "#/lib/fleet";
-import { connections, siteStatus } from "#/server/db/schema.server";
+import {
+	connections,
+	plannedSites,
+	siteStatus,
+} from "#/server/db/schema.server";
 import { adminUrl, testDb } from "#/test/db";
 import {
 	parseConnectionOutput,
@@ -94,6 +98,7 @@ beforeEach(async () => {
 	if (!adminUrl) return;
 	await t.db.delete(siteStatus);
 	await t.db.delete(connections);
+	await t.db.delete(plannedSites);
 });
 
 describe.skipIf(!adminUrl)("storeStatus", () => {
@@ -130,6 +135,21 @@ describe.skipIf(!adminUrl)("storeStatus", () => {
 			["site-2", t0, t1],
 		]);
 		expect(rows[0]?.payload).toEqual(next);
+	});
+
+	test("a Site the poll returns is no longer planned; another plan stays", async () => {
+		const plan = {
+			profile: "wyse-5070",
+			timezone: "Europe/Sofia",
+			createdBy: "viktor",
+		};
+		await t.db.insert(plannedSites).values([
+			{ slug: "site-1", serviceTag: "ABC1234", ...plan },
+			{ slug: "site-2", serviceTag: null, ...plan },
+		]);
+		await storeStatus(t.db, [site("site-1")], t0, true);
+		const rows = await t.db.select().from(plannedSites);
+		expect(rows.map((r) => r.slug)).toEqual(["site-2"]);
 	});
 
 	test("an offline Box keeps its last Run and reports only that it went offline", async () => {

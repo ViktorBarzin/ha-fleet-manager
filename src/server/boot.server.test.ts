@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 
-import { enrollmentEvents } from "./boot.server";
+import { bootEntries, enrollmentEvents } from "./boot.server";
 
 let boot: ReturnType<typeof Bun.serve>;
 const auth: string[] = [];
@@ -11,6 +11,26 @@ beforeAll(() => {
 		fetch(request) {
 			auth.push(request.headers.get("authorization") ?? "");
 			const { pathname } = new URL(request.url);
+			if (pathname === "/api/admin/entries")
+				return Response.json({
+					entries: [
+						{
+							serial: "ABC1234",
+							slug: "site-1",
+							location: "Shop 1",
+							profile: "wyse-5070",
+							state: "allowed",
+							has_bundle: true,
+							expires_at: "2027-01-08T10:00:00.000Z",
+							created_at: "2026-12-09T10:00:00.000Z",
+							last_seen_at: null,
+							claimed_at: null,
+							ready_at: null,
+							not_seen_notified: false,
+						},
+						{ serial: "BAD", slug: "x", state: "weird" },
+					],
+				});
 			if (pathname === "/api/admin/entries/ABC1234/events")
 				return Response.json({
 					events: [
@@ -104,5 +124,32 @@ test("shows only the events of the latest enrollment of a Service tag", async ()
 			{ id: 9, kind: "claimed", detail: null, at: "2026-12-09T12:30:00.000Z" },
 			{ id: 8, kind: "allowed", detail: null, at: "2026-12-09T12:00:00.000Z" },
 		],
+	});
+});
+
+test("bootEntries keeps each well-formed entry, by Service tag, with only the Stage's fields", async () => {
+	const result = await bootEntries({
+		url: `http://localhost:${boot.port}`,
+		readToken: "read-token",
+	});
+	if (!result.ok) throw new Error(result.reason);
+	expect([...result.entries.keys()]).toEqual(["ABC1234"]);
+	expect(result.entries.get("ABC1234")).toEqual({
+		serial: "ABC1234",
+		slug: "site-1",
+		state: "allowed",
+		expires_at: "2027-01-08T10:00:00.000Z",
+		created_at: "2026-12-09T10:00:00.000Z",
+		last_seen_at: null,
+		claimed_at: null,
+		ready_at: null,
+	});
+	expect(auth.at(-1)).toBe("Bearer read-token");
+});
+
+test("bootEntries says why when there is no boot server", async () => {
+	expect(await bootEntries(null)).toEqual({
+		ok: false,
+		reason: "the boot server is not configured",
 	});
 });

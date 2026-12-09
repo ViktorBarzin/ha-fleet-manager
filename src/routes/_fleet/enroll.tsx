@@ -11,8 +11,9 @@ import {
 	type EnrollInput,
 	enrollInput,
 	MAX_LOCATION,
+	planInput,
 } from "#/lib/fleet";
-import { enrollSite } from "#/server/fleet.functions";
+import { enrollSite, planSite } from "#/server/fleet.functions";
 
 /**
  * Enroll a Box for a Site: allow-list its Service tag so it installs itself
@@ -34,9 +35,18 @@ const EMPTY: Form = {
 function EnrollPage() {
 	const [form, setForm] = useState<Form>(EMPTY);
 	const [errors, setErrors] = useState<Partial<Record<keyof Form, string>>>({});
+	// An empty Service tag saves the Site as planned; the tag comes later.
 	const enroll = useMutation({
-		mutationFn: (data: EnrollInput) =>
-			enrollSite({ data, headers: { [CLIENT_ID_HEADER]: clientId() } }),
+		mutationFn: async (
+			data:
+				| { planned: false; input: EnrollInput }
+				| { planned: true; input: Omit<EnrollInput, "service_tag"> },
+		) => {
+			const headers = { [CLIENT_ID_HEADER]: clientId() };
+			if (data.planned) await planSite({ data: data.input, headers });
+			else await enrollSite({ data: data.input, headers });
+			return { slug: data.input.slug, planned: data.planned };
+		},
 		onSuccess: () => setForm(EMPTY),
 	});
 
@@ -47,7 +57,10 @@ function EnrollPage() {
 
 	function submit(event: FormEvent) {
 		event.preventDefault();
-		const parsed = enrollInput.safeParse(form);
+		const planned = form.service_tag.trim() === "";
+		const parsed = planned
+			? planInput.safeParse(form)
+			: enrollInput.safeParse(form);
 		if (!parsed.success) {
 			const next: Partial<Record<keyof Form, string>> = {};
 			for (const issue of parsed.error.issues) {
@@ -57,7 +70,8 @@ function EnrollPage() {
 			setErrors(next);
 			return;
 		}
-		enroll.mutate(parsed.data);
+		if (planned) enroll.mutate({ planned: true, input: planInput.parse(form) });
+		else enroll.mutate({ planned: false, input: enrollInput.parse(form) });
 	}
 
 	return (
@@ -66,7 +80,9 @@ function EnrollPage() {
 				<p className="text-sm text-muted-foreground">
 					The Box installs itself on its next USB boot, within 30 days. Its HA
 					admin login and Installer login appear on the Site page once the
-					enrollment ran.
+					enrollment ran. No Service tag yet? Leave it empty: the Site is saved
+					as planned, and you enroll it from its page when the photo of the
+					label arrives.
 				</p>
 				<form className="flex flex-col gap-3" onSubmit={submit} noValidate>
 					<Field
@@ -86,7 +102,7 @@ function EnrollPage() {
 					<Field
 						id="service_tag"
 						label="Service tag"
-						hint="The serial on the Box's label, 5 to 20 letters and digits."
+						hint="The serial on the Box's label, 5 to 20 letters and digits. Empty saves the Site as planned."
 						error={errors.service_tag}
 					>
 						<Input
@@ -139,14 +155,30 @@ function EnrollPage() {
 						className="self-start"
 						disabled={enroll.isPending}
 					>
-						Enroll
+						{form.service_tag.trim() === "" ? "Save as planned" : "Enroll"}
 					</Button>
 				</form>
-				{enroll.isSuccess ? (
+				{enroll.data?.planned ? (
+					<output className="text-sm" data-testid="plan-saved">
+						Saved as planned. Enter the Service tag on{" "}
+						<Link
+							to="/sites/$slug"
+							params={{ slug: enroll.data.slug }}
+							className="underline"
+						>
+							its page
+						</Link>{" "}
+						when it arrives.
+					</output>
+				) : enroll.isSuccess ? (
 					<output className="text-sm" data-testid="enroll-queued">
-						Enrollment queued. Follow it in{" "}
-						<Link to="/history" className="underline">
-							History
+						Enrollment queued. Follow it on{" "}
+						<Link
+							to="/sites/$slug"
+							params={{ slug: enroll.data.slug }}
+							className="underline"
+						>
+							the Site's page
 						</Link>
 						.
 					</output>

@@ -22,11 +22,17 @@ row. The worker holds the admin keys. Plan:
 
 | page | what |
 |---|---|
-| Fleet `/` | every Site from `site_status`: Service tag, Connection, VPN online and last seen, last Run, Release, HA version; Run now, Run all |
-| Site `/sites/<slug>` | status, Run now, Rotate tunnel, Move to the next Connection, Show logins, enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first) |
-| Enroll `/enroll` | slug, Service tag, Profile, Location, time zone, checked with the CLI's patterns (`src/lib/fleet.ts`) |
+| Fleet `/` | every Site from `site_status` and `planned_sites`, with its Stage (`src/lib/stages.ts`) and counts per Stage state, Service tag, Connection, VPN online and last seen, last Run, Release, HA version; Run now, Run all |
+| Site `/sites/<slug>` | Progress: the six steps with their times; status, Run now, Rotate tunnel, Move to the next Connection, Show logins, enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first). A Planned Site shows a Service tag box that enrolls it, and Delete this plan |
+| Enroll `/enroll` | slug, Service tag, Profile, Location, time zone, checked with the CLI's patterns (`src/lib/fleet.ts`); an empty Service tag saves a Planned Site |
+| How it works `/how` | the six steps, who does each and how long it took on the test Box, and a diagram of the parts |
 | Connections `/connections` | the current and the next Connection by domain; Save connection (the API token goes on the worker's stdin, then is erased from the row), Move every Site, Promote |
 | History `/history` | every Request, newest first, with its output |
+
+A Stage comes from what the app already has: the Site's plan, its newest
+Enroll Request, the boot server's entry for its Service tag
+(`GET /api/admin/entries`, read token) and its events, and the last status
+poll. The boot server has no push, so the Site page polls it every 30 s.
 
 ## Request kinds and the commands the worker runs
 

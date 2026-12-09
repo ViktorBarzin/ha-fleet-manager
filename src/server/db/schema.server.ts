@@ -4,9 +4,11 @@
  * migrations to drizzle/. Migrations are additive (expand, then contract in
  * a later release), so the previous image stays a working rollback.
  *
- * The web app writes only `requests` (queued rows) and `reveals`. The worker
- * claims and finishes `requests` and owns `site_status` and `connections`,
- * its caches of `homelab fleet status --json` and `connection list --json`.
+ * The web app writes only `requests` (queued rows), `reveals` and
+ * `planned_sites`. The worker claims and finishes `requests` and owns
+ * `site_status` and `connections`, its caches of `homelab fleet status
+ * --json` and `connection list --json`; a status poll deletes the plan of
+ * every Site it returns.
  */
 import {
 	bigserial,
@@ -86,6 +88,21 @@ export const reveals = pgTable("reveals", {
 	who: text("who").notNull(),
 	slug: text("slug").notNull(),
 	at: at("at").defaultNow().notNull(),
+});
+
+/**
+ * A Site the Fleet admins named before the fleet has it: waiting for its
+ * Service tag, or enrolling. Gone once a status poll returns the Site.
+ */
+export const plannedSites = pgTable("planned_sites", {
+	slug: text("slug").primaryKey(),
+	/** Null until the Installer sends the label's photo. */
+	serviceTag: text("service_tag"),
+	profile: text("profile").notNull(),
+	location: text("location").notNull().default(""),
+	timezone: text("timezone").notNull(),
+	createdBy: text("created_by").notNull(),
+	createdAt: at("created_at").defaultNow().notNull(),
 });
 
 export type RequestRow = typeof requests.$inferSelect;

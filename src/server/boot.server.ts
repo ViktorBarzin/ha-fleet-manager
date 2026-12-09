@@ -6,6 +6,7 @@
 import { z } from "zod";
 
 import { SERVICE_TAG_RE } from "#/lib/fleet";
+import type { BootEntry } from "#/lib/stages";
 import type { BootSettings } from "./env.server";
 
 const eventsBody = z.object({
@@ -64,6 +65,60 @@ export async function enrollmentEvents(
 				at,
 			})),
 		};
+	} catch (err) {
+		return {
+			ok: false,
+			reason: `the boot server did not answer: ${String(err)}`,
+		};
+	}
+}
+
+const at = z.string().max(40);
+const entryShape = z.object({
+	serial: z.string().regex(SERVICE_TAG_RE),
+	slug: z.string().max(31),
+	state: z.enum(["allowed", "claimed", "ready", "failed"]),
+	expires_at: at,
+	created_at: at,
+	last_seen_at: at.nullable(),
+	claimed_at: at.nullable(),
+	ready_at: at.nullable(),
+});
+const entriesBody = z.object({ entries: z.array(z.unknown()) });
+
+export type EntriesResult =
+	| { ok: true; entries: Map<string, BootEntry> }
+	| { ok: false; reason: string };
+
+/**
+ * Every boot server entry (GET /api/admin/entries), keyed by Service tag,
+ * with only the fields a Stage reads: the location stays on the boot server.
+ * An entry in another shape is dropped.
+ */
+export async function bootEntries(
+	settings: BootSettings | null,
+): Promise<EntriesResult> {
+	if (settings === null)
+		return { ok: false, reason: "the boot server is not configured" };
+	try {
+		const response = await fetch(`${settings.url}/api/admin/entries`, {
+			headers: { authorization: `Bearer ${settings.readToken}` },
+			signal: AbortSignal.timeout(5_000),
+		});
+		if (!response.ok)
+			return {
+				ok: false,
+				reason: `the boot server answered ${response.status}`,
+			};
+		const parsed = entriesBody.safeParse(await response.json());
+		if (!parsed.success)
+			return { ok: false, reason: "the boot server answered something else" };
+		const entries = new Map<string, BootEntry>();
+		for (const item of parsed.data.entries) {
+			const entry = entryShape.safeParse(item);
+			if (entry.success) entries.set(entry.data.serial, entry.data);
+		}
+		return { ok: true, entries };
 	} catch (err) {
 		return {
 			ok: false,

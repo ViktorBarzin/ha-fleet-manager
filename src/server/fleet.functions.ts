@@ -14,18 +14,28 @@ import {
 	DOMAIN_RE,
 	enrollInput,
 	type FleetRequest,
+	planInput,
 	SLUG_RE,
 	saveConnectionInput,
 } from "#/lib/fleet";
-import { enrollmentEvents } from "./boot.server";
+import type { BootEntry } from "#/lib/stages";
+import { bootEntries, enrollmentEvents } from "./boot.server";
 import { pool } from "./db.server";
 import { bootSettings, vaultSettings } from "./env.server";
 import {
+	deletePlan,
+	type EnrollState,
 	enqueue,
+	enqueueEnroll,
+	getPlan,
 	getSite,
+	latestEnrolls,
 	listConnections,
+	listPlans,
 	listRequests,
 	listSites,
+	planView,
+	savePlan,
 } from "./fleet.server";
 import { requireFleetAdmin, staleSignIn } from "./guard.server";
 import { revealLogins } from "./logins.server";
@@ -42,17 +52,57 @@ async function fleetAdmin() {
 	return requireFleetAdmin(getRequest());
 }
 
-/** Queue one Request as the signed-in Fleet admin; this tab skips its own refetch event. */
-async function queue(request: FleetRequest): Promise<{ id: number }> {
+/** The signed-in Fleet admin, and this tab's id so it skips its own refetch event. */
+async function caller() {
 	const http = getRequest();
 	const user = await requireFleetAdmin(http);
-	const source = sanitizeClientId(http.headers.get(CLIENT_ID_HEADER));
-	return { id: await enqueue(pool.getDb(), user.username, request, source) };
+	return {
+		who: user.username,
+		source: sanitizeClientId(http.headers.get(CLIENT_ID_HEADER)),
+	};
 }
 
-export const getSites = createServerFn({ method: "GET" }).handler(async () => {
+/** Queue one Request as the signed-in Fleet admin. */
+async function queue(request: FleetRequest): Promise<{ id: number }> {
+	const { who, source } = await caller();
+	return { id: await enqueue(pool.getDb(), who, request, source) };
+}
+
+/** The boot server's entries as a list the client can hold, or why not. */
+async function entryList(): Promise<
+	{ ok: true; entries: BootEntry[] } | { ok: false; reason: string }
+> {
+	const result = await bootEntries(bootSettings());
+	return result.ok
+		? { ok: true, entries: [...result.entries.values()] }
+		: result;
+}
+
+function enrollRecord(
+	map: Map<string, EnrollState>,
+): Record<string, EnrollState> {
+	return Object.fromEntries(map);
+}
+
+/** Every Site with what its Stage needs: status, plan, newest Enroll, boot entry. */
+export const getFleet = createServerFn({ method: "GET" }).handler(async () => {
 	await fleetAdmin();
-	return listSites(pool.getDb());
+	const db = pool.getDb();
+	const [sites, plans, boot] = await Promise.all([
+		listSites(db),
+		listPlans(db),
+		entryList(),
+	]);
+	const enrolls = await latestEnrolls(
+		db,
+		plans.map((p) => p.slug),
+	);
+	return {
+		sites,
+		plans: plans.map(planView),
+		enrolls: enrollRecord(enrolls),
+		boot,
+	};
 });
 
 export const getSitePage = createServerFn({ method: "GET" })
@@ -60,22 +110,48 @@ export const getSitePage = createServerFn({ method: "GET" })
 	.handler(async ({ data }) => {
 		await fleetAdmin();
 		const db = pool.getDb();
-		const [site, history, connections] = await Promise.all([
+		const [site, plan, history, connections, enrolls] = await Promise.all([
 			getSite(db, data.slug),
+			getPlan(db, data.slug),
 			listRequests(db, { limit: 20, slug: data.slug }),
 			listConnections(db),
+			latestEnrolls(db, [data.slug]),
 		]);
-		return { site, history, connections };
+		return {
+			site,
+			plan: plan ? planView(plan) : null,
+			enroll: enrolls.get(data.slug) ?? null,
+			history,
+			connections,
+		};
 	});
 
+/** The Site's boot entry and its latest Enrollment's events, by its Service tag. */
 export const getSiteEvents = createServerFn({ method: "GET" })
 	.validator(z.object({ slug }))
 	.handler(async ({ data }) => {
 		await fleetAdmin();
-		const site = await getSite(pool.getDb(), data.slug);
-		if (!site)
-			return { ok: false as const, reason: "the Site has no status yet" };
-		return enrollmentEvents(bootSettings(), site.status.serial);
+		const db = pool.getDb();
+		const [site, plan] = await Promise.all([
+			getSite(db, data.slug),
+			getPlan(db, data.slug),
+		]);
+		const serial = site?.status.serial ?? plan?.serviceTag ?? null;
+		if (serial === null)
+			return {
+				ok: false as const,
+				reason: "the Site has no Service tag yet",
+			};
+		const [events, boot] = await Promise.all([
+			enrollmentEvents(bootSettings(), serial),
+			bootEntries(bootSettings()),
+		]);
+		if (!events.ok) return events;
+		return {
+			ok: true as const,
+			events: events.events,
+			entry: boot.ok ? (boot.entries.get(serial) ?? null) : null,
+		};
 	});
 
 export const getHistory = createServerFn({ method: "GET" }).handler(
@@ -119,7 +195,46 @@ export const removeSite = createServerFn({ method: "POST" })
 
 export const enrollSite = createServerFn({ method: "POST" })
 	.validator(enrollInput)
-	.handler(({ data }) => queue({ kind: "enroll", ...data }));
+	.handler(async ({ data }) => {
+		const { who, source } = await caller();
+		return { id: await enqueueEnroll(pool.getDb(), who, data, source) };
+	});
+
+/** Name a Site now; enroll it when the Installer sends the Service tag. */
+export const planSite = createServerFn({ method: "POST" })
+	.validator(planInput)
+	.handler(async ({ data }) => {
+		const { who, source } = await caller();
+		await savePlan(pool.getDb(), who, data, source);
+		return { slug: data.slug };
+	});
+
+/** Enroll a planned Site with the Service tag that just arrived. */
+export const enrollPlanned = createServerFn({ method: "POST" })
+	.validator(z.object({ slug, service_tag: enrollInput.shape.service_tag }))
+	.handler(async ({ data }) => {
+		const { who, source } = await caller();
+		const db = pool.getDb();
+		const plan = await getPlan(db, data.slug);
+		if (!plan) throw new Error(`${data.slug} is not planned`);
+		const input = enrollInput.parse({
+			slug: plan.slug,
+			service_tag: data.service_tag,
+			profile: plan.profile,
+			location: plan.location,
+			timezone: plan.timezone,
+		});
+		return { id: await enqueueEnroll(db, who, input, source) };
+	});
+
+/** Forget a planned Site that has not been enrolled. */
+export const dropPlan = createServerFn({ method: "POST" })
+	.validator(z.object({ slug }))
+	.handler(async ({ data }) => {
+		const { source } = await caller();
+		await deletePlan(pool.getDb(), data.slug, source);
+		return { slug: data.slug };
+	});
 
 export type FreshAnswer<T> =
 	| ({ kind: "done" } & T)

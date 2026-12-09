@@ -13,7 +13,11 @@ import {
 	siteStatus as siteStatusShape,
 } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
-import { connections, siteStatus } from "#/server/db/schema.server";
+import {
+	connections,
+	plannedSites,
+	siteStatus,
+} from "#/server/db/schema.server";
 import type { Db } from "#/server/db.server";
 import { invalidate } from "./notify";
 import { statusChanges } from "./slack";
@@ -69,7 +73,8 @@ export interface SiteChange {
 
 /**
  * Store one poll. Returns the Sites whose result, Release, online state or
- * HA version changed. A Site polled with no Run keeps the Run stored before. `complete` is false when an element was dropped: then
+ * HA version changed. A Site polled with no Run keeps the Run stored before,
+ * and a Site polled at all loses its plan. `complete` is false when an element was dropped: then
  * no row is deleted, since the dropped one may be a Site that still exists.
  */
 export async function storeStatus(
@@ -109,6 +114,9 @@ export async function storeStatus(
 					set: { payload: site, changedAt, polledAt: now },
 				});
 		}
+		// The fleet has these Sites now, so they are no longer planned.
+		if (slugs.length > 0)
+			await tx.delete(plannedSites).where(inArray(plannedSites.slug, slugs));
 		if (complete) {
 			if (slugs.length === 0) await tx.delete(siteStatus);
 			else

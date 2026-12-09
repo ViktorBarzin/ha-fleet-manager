@@ -32,6 +32,7 @@ const NAV = [
 	{ to: "/enroll", label: "Enroll" },
 	{ to: "/connections", label: "Connections" },
 	{ to: "/history", label: "History" },
+	{ to: "/how", label: "How it works" },
 ] as const;
 
 function FleetLayout() {

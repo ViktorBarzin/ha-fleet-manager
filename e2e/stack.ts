@@ -62,6 +62,29 @@ const vault = Bun.serve({
 	},
 });
 
+// A fake boot server: the entries and events a spec sets through /boot.
+let bootState: { entries: unknown[]; events: Record<string, unknown[]> } = {
+	entries: [],
+	events: {},
+};
+const boot = Bun.serve({
+	hostname: "127.0.0.1",
+	port: 0,
+	fetch(request) {
+		if (request.headers.get("authorization") !== "Bearer e2e-read-token")
+			return new Response("{}", { status: 401 });
+		const { pathname } = new URL(request.url);
+		if (pathname === "/api/admin/entries")
+			return Response.json({ entries: bootState.entries });
+		const events = pathname.match(
+			/^\/api\/admin\/entries\/([A-Z0-9]+)\/events$/,
+		);
+		if (events?.[1])
+			return Response.json({ events: bootState.events[events[1]] ?? [] });
+		return new Response("{}", { status: 404 });
+	},
+});
+
 // This stack runs the Authentik mode: no Cloud variables from the shell.
 const inherited: Record<string, string | undefined> = { ...process.env };
 for (const key of Object.keys(inherited))
@@ -87,6 +110,8 @@ const server = Bun.spawn(
 			AUTHENTIK_APPROVER_TOKEN: mock.approverToken,
 			VAULT_ADDR: `http://127.0.0.1:${vault.port}`,
 			VAULT_K8S_TOKEN_FILE: saTokenFile,
+			FLEET_BOOT_URL: `http://127.0.0.1:${boot.port}`,
+			FLEET_READ_TOKEN: "e2e-read-token",
 		},
 		stdout: "inherit",
 		stderr: "inherit",
@@ -159,7 +184,18 @@ const control = Bun.serve({
 				await database.client`select kind, slug, args, requested_by, state from requests order by id`;
 			return Response.json({ requests: rows });
 		}
+		if (pathname === "/boot") {
+			bootState = body as typeof bootState;
+			return Response.json({ ok: true });
+		}
+		if (pathname === "/plans") {
+			const rows =
+				await database.client`select slug, service_tag from planned_sites order by slug`;
+			return Response.json({ plans: rows });
+		}
 		if (pathname === "/reset") {
+			bootState = { entries: [], events: {} };
+			await database.client`delete from planned_sites`;
 			await database.client`delete from requests`;
 			await database.client`delete from site_status`;
 			await database.client`delete from connections`;
@@ -192,6 +228,7 @@ async function stop() {
 	server.kill(9);
 	await control.stop(true);
 	vault.stop(true);
+	boot.stop(true);
 	await mock.stop();
 	await database.drop();
 	process.exit(0);

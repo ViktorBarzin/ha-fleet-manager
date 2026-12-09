@@ -65,6 +65,21 @@ export const enrollInput = z.object({
 });
 export type EnrollInput = z.infer<typeof enrollInput>;
 
+/** A Site named before its Service tag is known: the Enroll form without it. */
+export const planInput = enrollInput.omit({ service_tag: true });
+export type PlanInput = z.infer<typeof planInput>;
+
+/** A planned Site as the pages see it. */
+export interface PlanView {
+	slug: string;
+	serviceTag: string | null;
+	profile: string;
+	location: string;
+	timezone: string;
+	createdBy: string;
+	createdAt: string;
+}
+
 export const saveConnectionInput = z.object({
 	domain,
 	host_prefix: z
