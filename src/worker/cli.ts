@@ -36,7 +36,14 @@ export function childEnv(
 	return out;
 }
 
-function capped(text: string): string {
+/** Terminal colour and style codes (ESC [ ... letter), which terragrunt and tofu print. */
+const ANSI = new RegExp(
+	`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`,
+	"g",
+);
+
+function capped(raw: string): string {
+	const text = raw.replace(ANSI, "");
 	return text.length <= MAX_OUTPUT
 		? text
 		: `[... first ${text.length - MAX_OUTPUT} characters cut]\n${text.slice(-MAX_OUTPUT)}`;

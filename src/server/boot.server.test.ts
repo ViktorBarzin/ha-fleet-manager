@@ -24,6 +24,41 @@ beforeAll(() => {
 						},
 					],
 				});
+			if (pathname === "/api/admin/entries/AGAIN1/events")
+				return Response.json({
+					events: [
+						{
+							id: 9,
+							kind: "claimed",
+							detail: null,
+							at: "2026-12-09T12:30:00.000Z",
+						},
+						{
+							id: 8,
+							kind: "allowed",
+							detail: null,
+							at: "2026-12-09T12:00:00.000Z",
+						},
+						{
+							id: 7,
+							kind: "removed",
+							detail: null,
+							at: "2026-12-09T09:00:00.000Z",
+						},
+						{
+							id: 6,
+							kind: "ready",
+							detail: null,
+							at: "2026-12-09T08:00:00.000Z",
+						},
+						{
+							id: 5,
+							kind: "allowed",
+							detail: null,
+							at: "2026-12-09T07:00:00.000Z",
+						},
+					],
+				});
 			if (pathname === "/api/admin/entries/DOWN1/events")
 				return new Response("no", { status: 502 });
 			return Response.json({ events: [] });
@@ -59,4 +94,15 @@ test("says why when it cannot", async () => {
 	const before = auth.length;
 	expect((await enrollmentEvents(settings(), "../x")).ok).toBe(false);
 	expect(auth.length).toBe(before);
+});
+
+test("shows only the events of the latest enrollment of a Service tag", async () => {
+	const result = await enrollmentEvents(settings(), "AGAIN1");
+	expect(result).toEqual({
+		ok: true,
+		events: [
+			{ id: 9, kind: "claimed", detail: null, at: "2026-12-09T12:30:00.000Z" },
+			{ id: 8, kind: "allowed", detail: null, at: "2026-12-09T12:00:00.000Z" },
+		],
+	});
 });

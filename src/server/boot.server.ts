@@ -49,9 +49,15 @@ export async function enrollmentEvents(
 		const parsed = eventsBody.safeParse(await response.json());
 		if (!parsed.success)
 			return { ok: false, reason: "the boot server answered something else" };
+		// A Service tag enrolled again keeps its old events on the boot server;
+		// the Site shows only those of its latest Enrollment (newest first, up to
+		// and including the newest "allowed").
+		const all = parsed.data.events;
+		const start = all.findIndex((e) => e.kind === "allowed");
+		const latest = start === -1 ? all : all.slice(0, start + 1);
 		return {
 			ok: true,
-			events: parsed.data.events.map(({ id, kind, detail, at }) => ({
+			events: latest.map(({ id, kind, detail, at }) => ({
 				id,
 				kind,
 				detail,
