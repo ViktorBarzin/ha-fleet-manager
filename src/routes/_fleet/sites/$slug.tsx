@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
 import { useState } from "react";
 
@@ -104,6 +104,19 @@ function SitePage() {
 			</h2>
 		</div>
 	);
+
+	if (!status && !plan)
+		return (
+			<main className="flex flex-col gap-4">
+				{header}
+				<p className="text-sm text-muted-foreground" data-testid="no-site">
+					No Site {slug} in the fleet. A Site shows here once it is planned or
+					enrolled; a Box enrolled from the command line shows after the next
+					status poll, within 10 minutes.
+				</p>
+				<RequestList history={history} />
+			</main>
+		);
 
 	if (!status && plan)
 		return (
@@ -412,10 +425,14 @@ function PlanSection({ plan }: { plan: PlanView }) {
 			return refetch();
 		},
 	});
+	const navigate = useNavigate();
 	const drop = useMutation({
 		mutationFn: () =>
 			dropPlan({ data: { slug: plan.slug }, headers: headers() }),
-		onSuccess: refetch,
+		onSuccess: async () => {
+			await queryClient.invalidateQueries({ queryKey: fleetKeys.sites });
+			await navigate({ to: "/" });
+		},
 	});
 
 	function submit(event: React.FormEvent) {
@@ -489,14 +506,6 @@ function PlanSection({ plan }: { plan: PlanView }) {
 					>
 						Delete this plan
 					</Button>
-					{drop.isSuccess ? (
-						<span className="ml-2 text-sm text-muted-foreground">
-							Deleted.{" "}
-							<Link to="/" className="underline">
-								Back to the Fleet
-							</Link>
-						</span>
-					) : null}
 					<ErrorNote error={drop.error} />
 				</div>
 			)}

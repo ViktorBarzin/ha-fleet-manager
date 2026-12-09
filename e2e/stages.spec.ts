@@ -145,3 +145,20 @@ test("How it works lists the six steps and draws the parts", async ({
 	await expect(page.getByTestId("parts-diagram")).toBeVisible();
 	expect(errors).toEqual([]);
 });
+
+test("deleting a plan goes back to the Fleet, and the Site is gone", async ({
+	browser,
+}) => {
+	const page = await signedInPage(browser, who, "/enroll");
+	const errors = collectErrors(page);
+	await page.getByLabel("Site").fill("site-8");
+	await page.getByLabel("Profile").fill("wyse-5070");
+	await page.getByRole("button", { name: "Save as planned" }).click();
+	await page.getByRole("link", { name: "its page" }).click();
+	await page.getByRole("button", { name: "Delete this plan" }).click();
+	await expect(page.getByTestId("no-sites")).toBeVisible();
+	expect(await call("/plans")).toEqual({ plans: [] });
+	await page.goto("/sites/site-8");
+	await expect(page.getByTestId("no-site")).toBeVisible();
+	expect(errors).toEqual([]);
+});
