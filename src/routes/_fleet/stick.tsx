@@ -102,13 +102,15 @@ function StickPage() {
 
 			<Section title="Write it from this browser">
 				<ol className="list-decimal space-y-3 pl-5 text-sm">
-					<li className="flex flex-col gap-2">
-						<span>
-							Format the stick as FAT32. A stick that is FAT32 already can skip
-							this and keeps its files. Sticks of 64 GB and more usually come as
-							exFAT, which the Box cannot boot.
-						</span>
-						<StickFormat />
+					<li>
+						<div className="flex flex-col gap-2">
+							<span>
+								Format the stick as FAT32. A stick that is FAT32 already can
+								skip this and keeps its files. Sticks of 64 GB and more usually
+								come as exFAT, which the Box cannot boot.
+							</span>
+							<StickFormat />
+						</div>
 					</li>
 					<li>
 						Click Write to stick. Pick the stick itself, not a folder on it, and
