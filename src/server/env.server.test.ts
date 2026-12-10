@@ -23,6 +23,7 @@ import {
 	cloudSettings,
 	connectionBudget,
 	isCloud,
+	publicOrigin,
 	realtimeEnabled,
 	serverErrorDsn,
 	serviceInfo,
@@ -193,6 +194,36 @@ describe("serviceInfo", () => {
 		setEnv(values);
 		// The slug, whatever its length after the rename.
 		expect(serviceInfo()).toEqual({ name: app.slug, version, environment });
+	});
+});
+
+describe("publicOrigin", () => {
+	const off = {
+		CLOUD_EDGE_SECRET: undefined,
+		CLOUD_EDGE_SECRET_FILE: undefined,
+	};
+
+	test("the first PUBLIC_ORIGINS entry, as an origin", () => {
+		setEnv({
+			...off,
+			PUBLIC_ORIGINS: "https://fleet.example/, https://other.example",
+		});
+		expect(publicOrigin()).toBe("https://fleet.example");
+	});
+
+	test("CLOUD_PUBLIC_URL on Cloud", () => {
+		setEnv({
+			CLOUD_EDGE_SECRET: "edge-secret-0123456789abcdefghijklmnopqrstuv",
+			CLOUD_OWNER_EMAIL: "owner@example.com",
+			CLOUD_PUBLIC_URL: "https://app.example",
+			PUBLIC_ORIGINS: "https://fleet.example",
+		});
+		expect(publicOrigin()).toBe("https://app.example");
+	});
+
+	test("null when neither is set", () => {
+		setEnv({ ...off, PUBLIC_ORIGINS: undefined });
+		expect(publicOrigin()).toBeNull();
 	});
 });
 

@@ -222,18 +222,20 @@ The fleet manager for the HA fleet; README.md has the pages, the Request
 kinds, the commands and the env of both processes. Rules that hold it
 together:
 
-- The web app writes only `requests` (queued rows), `reveals` and
-  `planned_sites`; a status poll deletes the plan of every Site it
-  returns. Every
-  server function and `/api` route starts with `requireFleetAdmin`
+- The web app writes only `requests` (queued rows), `reveals`,
+  `planned_sites` and `cloudflare_sign_ins` (pending Sign in with
+  Cloudflare); a status poll deletes the plan of every Site it returns.
+  Every server function, `/api` route and `/connections/connect` or
+  `/connections/callback` handler starts with `requireFleetAdmin`
   (`src/server/guard.server.ts`): the `HA Fleet Admins` group, re-checked
   within a minute. Nobody is approved into the app from inside it.
 - `src/lib/fleet.ts` holds the CLI's patterns (infra `cli/fleet.go`). The
   web app parses a Request with them before it inserts it, and the worker
   parses the stored row again before it runs it.
 - The worker (`src/worker`, entry `src/entrypoints/worker.ts`) runs the CLI
-  with no shell, the API token on stdin, and erases `args.api_token` when a
-  save-connection ends. The History never shows a token.
+  with no shell and every secret on stdin, and erases `SECRET_ARGS`
+  (`src/lib/fleet.ts`: API token, client secret, OAuth code and verifier)
+  from a Request's args when it ends. The History never shows them.
 - Words in the UI follow the fleet glossary: Site, Box, Service tag,
   Enrollment, Run, Release, Connection, Move, Rotation, Request, Fleet admin,
   Installer login.

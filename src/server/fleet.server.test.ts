@@ -33,6 +33,9 @@ import {
 
 const ID = "0123456789abcdef0123456789abcdef";
 const TOKEN = "cf-token-0123456789abcdefghij";
+const SECRET = "cf-client-secret-0123456789abcdef";
+const CODE = "cf-code.0123456789abcdef";
+const VERIFIER = "dBjftJeZ4CVP-mpw0ZzQdfOkUU9pXHO6Hj8d5O0vA8M";
 
 let t: Awaited<ReturnType<typeof testDb>>;
 beforeAll(async () => {
@@ -73,7 +76,7 @@ describe.skipIf(!adminUrl)("the web app's data", () => {
 		expect(await t.db.select().from(reveals)).toEqual([]);
 	});
 
-	test("the History is newest first and never shows an API token", async () => {
+	test("the History is newest first and never shows a token, client secret, code or verifier", async () => {
 		await enqueue(t.db, "viktor", { kind: "rotate", slug: "site-1" });
 		await enqueue(t.db, "viktor", {
 			kind: "save-connection",
@@ -92,6 +95,30 @@ describe.skipIf(!adminUrl)("the web app's data", () => {
 			account_id: ID,
 			zone_id: ID,
 		});
+		await enqueue(t.db, "viktor", {
+			kind: "save-cloudflare-app",
+			client_id: "client-1",
+			client_secret: SECRET,
+		});
+		await enqueue(t.db, "viktor", {
+			kind: "connect",
+			code: CODE,
+			code_verifier: VERIFIER,
+			redirect_uri: "https://fleet.example/connections/callback",
+			host_prefix: "",
+			domain: null,
+		});
+		const later = await listRequests(t.db, { limit: 2 });
+		const shown = JSON.stringify(later);
+		for (const secret of [SECRET, CODE, VERIFIER])
+			expect(shown).not.toContain(secret);
+		expect(later.map((r) => r.args)).toEqual([
+			{
+				redirect_uri: "https://fleet.example/connections/callback",
+				host_prefix: "",
+			},
+			{ client_id: "client-1" },
+		]);
 		const forSite = await listRequests(t.db, { limit: 10, slug: "site-1" });
 		expect(forSite.map((r) => r.kind)).toEqual(["rotate"]);
 	});

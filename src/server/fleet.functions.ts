@@ -9,24 +9,25 @@ import { getRequest } from "@tanstack/react-start/server";
 import { CLIENT_ID_HEADER } from "@viktorbarzin/realtime/client";
 import { sanitizeClientId } from "@viktorbarzin/realtime/server";
 import { z } from "zod";
-
+import { callbackUrl } from "#/lib/cloudflare";
 import {
 	DOMAIN_RE,
 	enrollInput,
 	type FleetRequest,
 	planInput,
 	SLUG_RE,
-	saveConnectionInput,
+	saveCloudflareAppInput,
 } from "#/lib/fleet";
 import type { BootEntry } from "#/lib/stages";
 import { bootEntries, enrollmentEvents } from "./boot.server";
 import { pool } from "./db.server";
-import { bootSettings, vaultSettings } from "./env.server";
+import { bootSettings, publicOrigin, vaultSettings } from "./env.server";
 import {
 	deletePlan,
 	type EnrollState,
 	enqueue,
 	enqueueEnroll,
+	getCloudflareClientId,
 	getPlan,
 	getSite,
 	latestEnrolls,
@@ -168,6 +169,18 @@ export const getConnections = createServerFn({ method: "GET" }).handler(
 	},
 );
 
+/** The saved Cloudflare app's client ID and the return address to register for it. */
+export const getCloudflareApp = createServerFn({ method: "GET" }).handler(
+	async () => {
+		await fleetAdmin();
+		const origin = publicOrigin();
+		return {
+			clientId: await getCloudflareClientId(pool.getDb()),
+			callbackUrl: origin === null ? null : callbackUrl(origin),
+		};
+	},
+);
+
 export const runNow = createServerFn({ method: "POST" })
 	.validator(z.object({ slug: slug.nullable() }))
 	.handler(({ data }) => queue({ kind: "run", slug: data.slug }));
@@ -240,19 +253,21 @@ export type FreshAnswer<T> =
 	| ({ kind: "done" } & T)
 	| { kind: "sign-in-again"; url: string };
 
-/** Save connection needs a sign-in within the last 10 minutes. */
-export const saveConnection = createServerFn({ method: "POST" })
-	.validator(saveConnectionInput.extend({ returnTo }))
+/** Save the Cloudflare app; needs a sign-in within the last 10 minutes. */
+export const saveCloudflareApp = createServerFn({ method: "POST" })
+	.validator(saveCloudflareAppInput.extend({ returnTo }))
 	.handler(async ({ data }): Promise<FreshAnswer<{ id: number }>> => {
 		const http = getRequest();
 		const user = await requireFleetAdmin(http);
 		const { returnTo: back, ...input } = data;
 		const again = await staleSignIn(http, user, back);
 		if (again) return { kind: "sign-in-again", url: again };
-		const id = await enqueue(pool.getDb(), user.username, {
-			kind: "save-connection",
-			...input,
-		});
+		const id = await enqueue(
+			pool.getDb(),
+			user.username,
+			{ kind: "save-cloudflare-app", ...input },
+			sanitizeClientId(http.headers.get(CLIENT_ID_HEADER)),
+		);
 		return { kind: "done", id };
 	});
 

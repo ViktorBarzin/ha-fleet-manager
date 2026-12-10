@@ -20,6 +20,8 @@ import { Route as FleetHowRouteImport } from './routes/_fleet/how'
 import { Route as FleetStickRouteImport } from './routes/_fleet/stick'
 import { Route as ApiEventsRouteImport } from './routes/api/events'
 import { Route as ApiSitesRouteImport } from './routes/api/sites'
+import { Route as ConnectionsCallbackRouteImport } from './routes/connections/callback'
+import { Route as ConnectionsConnectRouteImport } from './routes/connections/connect'
 import { Route as FleetSitesSlugRouteImport } from './routes/_fleet/sites/$slug'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiAuthFinishRouteImport } from './routes/api/auth/finish'
@@ -79,6 +81,16 @@ const ApiSitesRoute = ApiSitesRouteImport.update({
   path: '/api/sites',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ConnectionsCallbackRoute = ConnectionsCallbackRouteImport.update({
+  id: '/connections/callback',
+  path: '/connections/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConnectionsConnectRoute = ConnectionsConnectRouteImport.update({
+  id: '/connections/connect',
+  path: '/connections/connect',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const FleetSitesSlugRoute = FleetSitesSlugRouteImport.update({
   id: '/sites/$slug',
   path: '/sites/$slug',
@@ -111,6 +123,8 @@ export interface FileRoutesByFullPath {
   '/stick': typeof FleetStickRoute
   '/api/events': typeof ApiEventsRoute
   '/api/sites': typeof ApiSitesRoute
+  '/connections/callback': typeof ConnectionsCallbackRoute
+  '/connections/connect': typeof ConnectionsConnectRoute
   '/sites/$slug': typeof FleetSitesSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/auth/finish': typeof ApiAuthFinishRoute
@@ -126,6 +140,8 @@ export interface FileRoutesByTo {
   '/stick': typeof FleetStickRoute
   '/api/events': typeof ApiEventsRoute
   '/api/sites': typeof ApiSitesRoute
+  '/connections/callback': typeof ConnectionsCallbackRoute
+  '/connections/connect': typeof ConnectionsConnectRoute
   '/': typeof FleetIndexRoute
   '/sites/$slug': typeof FleetSitesSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -144,6 +160,8 @@ export interface FileRoutesById {
   '/_fleet/stick': typeof FleetStickRoute
   '/api/events': typeof ApiEventsRoute
   '/api/sites': typeof ApiSitesRoute
+  '/connections/callback': typeof ConnectionsCallbackRoute
+  '/connections/connect': typeof ConnectionsConnectRoute
   '/_fleet/': typeof FleetIndexRoute
   '/_fleet/sites/$slug': typeof FleetSitesSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -163,6 +181,8 @@ export interface FileRouteTypes {
     | '/stick'
     | '/api/events'
     | '/api/sites'
+    | '/connections/callback'
+    | '/connections/connect'
     | '/sites/$slug'
     | '/api/auth/$'
     | '/api/auth/finish'
@@ -178,6 +198,8 @@ export interface FileRouteTypes {
     | '/stick'
     | '/api/events'
     | '/api/sites'
+    | '/connections/callback'
+    | '/connections/connect'
     | '/'
     | '/sites/$slug'
     | '/api/auth/$'
@@ -195,6 +217,8 @@ export interface FileRouteTypes {
     | '/_fleet/stick'
     | '/api/events'
     | '/api/sites'
+    | '/connections/callback'
+    | '/connections/connect'
     | '/_fleet/'
     | '/_fleet/sites/$slug'
     | '/api/auth/$'
@@ -208,6 +232,8 @@ export interface RootRouteChildren {
   PendingRoute: typeof PendingRoute
   ApiEventsRoute: typeof ApiEventsRoute
   ApiSitesRoute: typeof ApiSitesRoute
+  ConnectionsCallbackRoute: typeof ConnectionsCallbackRoute
+  ConnectionsConnectRoute: typeof ConnectionsConnectRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiAuthFinishRoute: typeof ApiAuthFinishRoute
   ApiAuthStartRoute: typeof ApiAuthStartRoute
@@ -292,6 +318,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSitesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/connections/callback': {
+      id: '/connections/callback'
+      path: '/connections/callback'
+      fullPath: '/connections/callback'
+      preLoaderRoute: typeof ConnectionsCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/connections/connect': {
+      id: '/connections/connect'
+      path: '/connections/connect'
+      fullPath: '/connections/connect'
+      preLoaderRoute: typeof ConnectionsConnectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_fleet/sites/$slug': {
       id: '/_fleet/sites/$slug'
       path: '/sites/$slug'
@@ -351,6 +391,8 @@ const rootRouteChildren: RootRouteChildren = {
   PendingRoute: PendingRoute,
   ApiEventsRoute: ApiEventsRoute,
   ApiSitesRoute: ApiSitesRoute,
+  ConnectionsCallbackRoute: ConnectionsCallbackRoute,
+  ConnectionsConnectRoute: ConnectionsConnectRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiAuthFinishRoute: ApiAuthFinishRoute,
   ApiAuthStartRoute: ApiAuthStartRoute,

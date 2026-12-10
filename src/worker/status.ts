@@ -1,12 +1,15 @@
 /**
- * The worker's two caches: `homelab fleet status --json` into site_status
- * and `homelab fleet connection list --json` into connections. Every element
+ * The worker's caches: `homelab fleet status --json` into site_status,
+ * `homelab fleet connection list --json` into connections and `connection
+ * app show --json` into cloudflare_app. Every element
  * is checked against the contract's shape first; one in any other shape is
  * dropped, so text a Box made up never reaches a page or Slack.
  */
 import { inArray, notInArray } from "drizzle-orm";
+import { z } from "zod";
 
 import {
+	CLIENT_ID_RE,
 	type ConnectionView,
 	connectionView,
 	type SiteStatus,
@@ -14,6 +17,7 @@ import {
 } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import {
+	cloudflareApp,
 	connections,
 	plannedSites,
 	siteStatus,
@@ -64,6 +68,27 @@ export function parseConnectionOutput(stdout: string): ConnectionParse {
 		if (parsed.success) list.push(parsed.data);
 	}
 	return { ok: true, connections: list };
+}
+
+const appShow = z.object({
+	client_id: z.string().regex(CLIENT_ID_RE).nullable(),
+});
+
+export type CloudflareAppParse =
+	| { ok: true; clientId: string | null }
+	| { ok: false; reason: string };
+
+export function parseCloudflareAppOutput(stdout: string): CloudflareAppParse {
+	let value: unknown;
+	try {
+		value = JSON.parse(stdout);
+	} catch {
+		return { ok: false, reason: "app show --json did not print JSON" };
+	}
+	const parsed = appShow.safeParse(value);
+	return parsed.success
+		? { ok: true, clientId: parsed.data.client_id }
+		: { ok: false, reason: "app show --json printed another shape" };
 }
 
 export interface SiteChange {
@@ -138,6 +163,24 @@ export async function storeConnections(
 			await tx
 				.insert(connections)
 				.values({ slot: item.slot, payload: item, polledAt: now });
+		await invalidate(tx, [fleetKeys.connections]);
+	});
+}
+
+/** The one cloudflare_app row; the Connections page refetches. */
+export async function storeCloudflareApp(
+	db: Db,
+	clientId: string | null,
+	now: Date,
+): Promise<void> {
+	await db.transaction(async (tx) => {
+		await tx
+			.insert(cloudflareApp)
+			.values({ id: 1, clientId, polledAt: now })
+			.onConflictDoUpdate({
+				target: cloudflareApp.id,
+				set: { clientId, polledAt: now },
+			});
 		await invalidate(tx, [fleetKeys.connections]);
 	});
 }

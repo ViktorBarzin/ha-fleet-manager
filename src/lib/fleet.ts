@@ -16,6 +16,19 @@ export const DOMAIN_RE =
 	/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 /** Put in front of the slug in a site hostname; may be empty, never a dot. */
 export const HOST_PREFIX_RE = /^[a-z0-9-]{0,30}$/;
+/** The host prefix of a Connect: as above, and it starts with a letter or digit. */
+export const CONNECT_HOST_PREFIX_RE = /^([a-z0-9][a-z0-9-]{0,29})?$/;
+/** A Cloudflare OAuth client ID. */
+export const CLIENT_ID_RE = /^[A-Za-z0-9._-]{1,200}$/;
+/** A Cloudflare OAuth client secret: one line of printable ASCII. */
+export const CLIENT_SECRET_RE = /^[\x21-\x7e]{8,512}$/;
+/** An OAuth authorization code: printable ASCII, no space. */
+export const OAUTH_CODE_RE = /^[\x21-\x7e]{1,2048}$/;
+/** A PKCE code verifier (RFC 7636, section 4.1). */
+export const CODE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
+/** This app's own return address for Cloudflare, `https://<host>/connections/callback`. */
+export const REDIRECT_URI_RE =
+	/^https?:\/\/[a-z0-9.:[\]-]+\/connections\/callback$/;
 /** Cloudflare account and zone IDs. */
 export const CLOUDFLARE_ID_RE = /^[a-f0-9]{32}$/;
 export const API_TOKEN_RE = /^[A-Za-z0-9_-]{20,200}$/;
@@ -29,6 +42,8 @@ export const REQUEST_KINDS = [
 	"move",
 	"save-connection",
 	"promote-connection",
+	"save-cloudflare-app",
+	"connect",
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -91,9 +106,39 @@ export const saveConnectionInput = z.object({
 });
 export type SaveConnectionInput = z.infer<typeof saveConnectionInput>;
 
+export const saveCloudflareAppInput = z.object({
+	client_id: z.string().regex(CLIENT_ID_RE, "a Cloudflare OAuth client ID"),
+	client_secret: z
+		.string()
+		.regex(CLIENT_SECRET_RE, "a Cloudflare OAuth client secret"),
+});
+export type SaveCloudflareAppInput = z.infer<typeof saveCloudflareAppInput>;
+
+/** What `connect` gets once Cloudflare sent the Fleet admin back with a code. */
+export interface ConnectInput {
+	code: string;
+	code_verifier: string;
+	redirect_uri: string;
+	host_prefix: string;
+	/** Only when the account has more than one domain. */
+	domain: string | null;
+}
+
+/**
+ * The arguments a Request may hold only until it ends: the worker erases
+ * them from the row, and the History never shows them.
+ */
+export const SECRET_ARGS = [
+	"api_token",
+	"client_secret",
+	"code",
+	"code_verifier",
+] as const;
+
 /**
  * One Request, parsed. `slug: null` on run and move means every Site. A
- * save-connection that already ran has no api_token: the worker erased it.
+ * Request that already ran has none of its SECRET_ARGS: the worker erased
+ * them, so it no longer parses.
  */
 export type FleetRequest =
 	| ({ kind: "enroll" } & EnrollInput)
@@ -102,12 +147,27 @@ export type FleetRequest =
 	| { kind: "rotate"; slug: string }
 	| { kind: "move"; slug: string | null; domain: string }
 	| ({ kind: "save-connection" } & SaveConnectionInput)
-	| { kind: "promote-connection" };
+	| { kind: "promote-connection" }
+	| ({ kind: "save-cloudflare-app" } & SaveCloudflareAppInput)
+	| ({ kind: "connect" } & ConnectInput);
 
 const empty = z.object({}).strict();
 const enrollArgs = enrollInput.omit({ slug: true }).strict();
 const moveArgs = z.object({ domain }).strict();
 const saveConnectionArgs = saveConnectionInput.strict();
+const saveCloudflareAppArgs = saveCloudflareAppInput.strict();
+/** A Connect with no domain stores none. */
+const connectArgs = z
+	.object({
+		code: z.string().regex(OAUTH_CODE_RE, "an OAuth code"),
+		code_verifier: z.string().regex(CODE_VERIFIER_RE, "a PKCE verifier"),
+		redirect_uri: z.string().regex(REDIRECT_URI_RE, "this app's callback"),
+		host_prefix: z
+			.string()
+			.regex(CONNECT_HOST_PREFIX_RE, "letters, digits and dashes, no dot"),
+		domain: domain.optional(),
+	})
+	.strict();
 
 export type ParseResult =
 	| { ok: true; request: FleetRequest }
@@ -182,6 +242,24 @@ export function parseRequest(
 			if (!parsed.success) return argsError(kind, parsed.error);
 			return { ok: true, request: { kind } };
 		}
+		case "save-cloudflare-app": {
+			const refused = namesNoSite();
+			if (refused) return refused;
+			const parsed = saveCloudflareAppArgs.safeParse(raw);
+			if (!parsed.success) return argsError(kind, parsed.error);
+			return { ok: true, request: { kind, ...parsed.data } };
+		}
+		case "connect": {
+			const refused = namesNoSite();
+			if (refused) return refused;
+			const parsed = connectArgs.safeParse(raw);
+			if (!parsed.success) return argsError(kind, parsed.error);
+			const { domain: named, ...rest } = parsed.data;
+			return {
+				ok: true,
+				request: { kind, ...rest, domain: named ?? null },
+			};
+		}
 	}
 }
 
@@ -212,6 +290,18 @@ export function requestColumns(request: FleetRequest): {
 		}
 		case "promote-connection":
 			return { kind: request.kind, slug: null, args: {} };
+		case "save-cloudflare-app": {
+			const { kind, ...args } = request;
+			return { kind, slug: null, args };
+		}
+		case "connect": {
+			const { kind, domain: named, ...args } = request;
+			return {
+				kind,
+				slug: null,
+				args: named === null ? args : { ...args, domain: named },
+			};
+		}
 	}
 }
 
@@ -277,4 +367,6 @@ export const KIND_LABELS: Record<RequestKind, string> = {
 	move: "Move",
 	"save-connection": "Save connection",
 	"promote-connection": "Promote connection",
+	"save-cloudflare-app": "Save Cloudflare app",
+	connect: "Connect Cloudflare",
 };

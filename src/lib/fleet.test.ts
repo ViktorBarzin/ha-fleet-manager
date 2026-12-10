@@ -11,6 +11,10 @@ import {
 
 const TOKEN = "A".repeat(40);
 const ID = "0123456789abcdef0123456789abcdef";
+const CLIENT_ID = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+const SECRET = "cf-client-secret-0123456789abcdef";
+const CODE = "cf-code.0123456789abcdef";
+const VERIFIER = "dBjftJeZ4CVP-mpw0ZzQdfOkUU9pXHO6Hj8d5O0vA8M";
 
 describe("the Enroll form", () => {
 	const good = {
@@ -109,6 +113,27 @@ describe("parseRequest", () => {
 				api_token: TOKEN,
 			},
 			{ kind: "promote-connection" },
+			{
+				kind: "save-cloudflare-app",
+				client_id: CLIENT_ID,
+				client_secret: SECRET,
+			},
+			{
+				kind: "connect",
+				code: CODE,
+				code_verifier: VERIFIER,
+				redirect_uri: "https://fleet.example/connections/callback",
+				host_prefix: "fleet-",
+				domain: "example.org",
+			},
+			{
+				kind: "connect",
+				code: CODE,
+				code_verifier: VERIFIER,
+				redirect_uri: "https://fleet.example/connections/callback",
+				host_prefix: "",
+				domain: null,
+			},
 		] as const;
 		for (const request of requests) {
 			const { kind, slug, args } = requestColumns(request);
@@ -127,6 +152,40 @@ describe("parseRequest", () => {
 		["save-connection with a site", "save-connection", "site-1", {}],
 		["move to a bad domain", "move", null, { domain: "-x" }],
 		[
+			"save-cloudflare-app with a site",
+			"save-cloudflare-app",
+			"site-1",
+			{ client_id: CLIENT_ID, client_secret: SECRET },
+		],
+		[
+			"a client secret over two lines",
+			"save-cloudflare-app",
+			null,
+			{ client_id: CLIENT_ID, client_secret: "one\ntwo-0123456789" },
+		],
+		[
+			"connect with a dot in the host prefix",
+			"connect",
+			null,
+			{
+				code: CODE,
+				code_verifier: VERIFIER,
+				redirect_uri: "https://fleet.example/connections/callback",
+				host_prefix: "fleet.",
+			},
+		],
+		[
+			"connect with a short code verifier",
+			"connect",
+			null,
+			{
+				code: CODE,
+				code_verifier: "short",
+				redirect_uri: "https://fleet.example/connections/callback",
+				host_prefix: "",
+			},
+		],
+		[
 			"enroll with a shell in the profile",
 			"enroll",
 			"site-1",
@@ -139,6 +198,14 @@ describe("parseRequest", () => {
 		],
 	])("refuses %s", (_name, kind, slug, args) => {
 		expect(parseRequest(kind, slug, args).ok).toBe(false);
+	});
+
+	test("a finished connect, its code and verifier erased, does not parse", () => {
+		const result = parseRequest("connect", null, {
+			redirect_uri: "https://fleet.example/connections/callback",
+			host_prefix: "",
+		});
+		expect(result.ok).toBe(false);
 	});
 
 	test("a save-connection without its token, after the worker erased it, does not parse", () => {

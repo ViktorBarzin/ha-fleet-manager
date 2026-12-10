@@ -81,28 +81,51 @@ describe.skipIf(!adminUrl)("the Request queue", () => {
 		expect(row?.finishedAt).toBeInstanceOf(Date);
 	});
 
-	test("a finished save-connection keeps its fields but loses its API token", async () => {
-		await queue("save-connection", null, {
-			domain: "example.com",
-			api_token: "secret-token-value-0123456789",
-		});
-		const claimed = await claimNext(t.db);
-		if (!claimed) throw new Error("nothing claimed");
-		await finishRequest(t.db, claimed.id, {
-			ok: true,
-			output: "saved",
-			eraseToken: true,
-		});
-		const [row] = await t.db
-			.select()
-			.from(requests)
-			.where(eq(requests.id, claimed.id));
-		expect(row?.args).toEqual({ domain: "example.com" });
-		expect(row?.state).toBe("done");
+	test.each([
+		[
+			"save-connection",
+			{ domain: "example.com", api_token: "secret-token-value-0123456789" },
+			{ domain: "example.com" },
+		],
+		[
+			"save-cloudflare-app",
+			{ client_id: "client-1", client_secret: "secret-0123456789" },
+			{ client_id: "client-1" },
+		],
+		[
+			"connect",
+			{
+				code: "code-0123",
+				code_verifier: "verifier-0123",
+				redirect_uri: "https://fleet.example/connections/callback",
+				host_prefix: "",
+			},
+			{
+				redirect_uri: "https://fleet.example/connections/callback",
+				host_prefix: "",
+			},
+		],
+	])("a finished %s keeps its fields but loses its secrets, done or failed", async (kind, args, kept) => {
+		for (const ok of [true, false]) {
+			const id = (await queue(kind, null, args)).id;
+			const claimed = await claimNext(t.db);
+			if (claimed?.id !== id) throw new Error("nothing claimed");
+			await finishRequest(t.db, id, { ok, output: "out" });
+			const [row] = await t.db
+				.select()
+				.from(requests)
+				.where(eq(requests.id, id));
+			expect(row?.args).toEqual(kept);
+			expect(row?.state).toBe(ok ? "done" : "failed");
+		}
 	});
 
-	test("Requests a crashed worker left running fail with 'worker restarted'", async () => {
-		await queue("run");
+	test("Requests a crashed worker left running fail with 'worker restarted' and lose their secrets", async () => {
+		await queue("connect", null, {
+			code: "code-0123",
+			code_verifier: "verifier-0123",
+			host_prefix: "",
+		});
 		await queue("rotate");
 		const claimed = await claimNext(t.db);
 		if (!claimed) throw new Error("nothing claimed");
@@ -112,6 +135,7 @@ describe.skipIf(!adminUrl)("the Request queue", () => {
 			["failed", "worker restarted"],
 			["queued", ""],
 		]);
+		expect(rows[0]?.args).toEqual({ host_prefix: "" });
 		expect(rows[0]?.finishedAt).toBeInstanceOf(Date);
 	});
 });

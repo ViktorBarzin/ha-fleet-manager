@@ -5,7 +5,9 @@
  * printed. Every 10 minutes, at start and after each command that touches a
  * Box or the Site list, it polls `homelab fleet status --json` into
  * site_status and tells Slack what changed. After each Connection command,
- * and at start, it caches `homelab fleet connection list --json`.
+ * and at start, it caches `homelab fleet connection list --json` and
+ * `connection app show --json`. A Request's secrets are erased from its row
+ * when it ends, however it ends.
  *
  * Before each Request it brings the infra checkout to the newest commit
  * (syncCheckout), and each CLI run gets its own Vault token (vaultToken).
@@ -17,6 +19,7 @@ import { type FleetRequest, parseRequest } from "#/lib/fleet";
 import type { RequestRow } from "#/server/db/schema.server";
 import type { Db } from "#/server/db.server";
 import {
+	cloudflareAppInvocation,
 	connectionListInvocation,
 	invocationFor,
 	statusInvocation,
@@ -25,8 +28,10 @@ import { type CliResult, runCli } from "./cli";
 import { claimNext, failOrphans, finishRequest } from "./queue";
 import { postSlack, type SlackDeps, statusMessage } from "./slack";
 import {
+	parseCloudflareAppOutput,
 	parseConnectionOutput,
 	parseStatusOutput,
+	storeCloudflareApp,
 	storeConnections,
 	storeStatus,
 } from "./status";
@@ -58,8 +63,20 @@ export interface WorkerConfig {
 }
 
 /** These touch a Box or the Site list, so the status poll follows them. */
-const POLL_AFTER = new Set(["run", "rotate", "move", "enroll", "remove"]);
-const CONNECTION_KINDS = new Set(["save-connection", "promote-connection"]);
+const POLL_AFTER = new Set([
+	"run",
+	"rotate",
+	"move",
+	"enroll",
+	"remove",
+	"connect",
+]);
+const CONNECTION_KINDS = new Set([
+	"save-connection",
+	"promote-connection",
+	"save-cloudflare-app",
+	"connect",
+]);
 
 export function createWorker(config: WorkerConfig) {
 	const log = config.log ?? getLogger("ha-fleet.worker");
@@ -138,7 +155,13 @@ export function createWorker(config: WorkerConfig) {
 			await slack(statusMessage(site.slug, site.changes));
 	}
 
+	/** Both Connection caches; one failing does not stop the other. */
 	async function refreshConnections(): Promise<void> {
+		await refreshConnectionList();
+		await refreshCloudflareApp();
+	}
+
+	async function refreshConnectionList(): Promise<void> {
 		const result = await cli(
 			connectionListInvocation(config.bin),
 			STATUS_TIMEOUT_MS,
@@ -153,6 +176,23 @@ export function createWorker(config: WorkerConfig) {
 			return;
 		}
 		await storeConnections(config.db, parsed.connections, new Date());
+	}
+
+	async function refreshCloudflareApp(): Promise<void> {
+		const result = await cli(
+			cloudflareAppInvocation(config.bin),
+			STATUS_TIMEOUT_MS,
+		);
+		const parsed =
+			result.code === 0 ? parseCloudflareAppOutput(result.stdout) : null;
+		if (!parsed?.ok) {
+			log.warning("cloudflare app show failed", {
+				code: result.code,
+				output: result.output.slice(-2000),
+			});
+			return;
+		}
+		await storeCloudflareApp(config.db, parsed.clientId, new Date());
 	}
 
 	/** Run the Request's command; false when it never started. */
@@ -180,7 +220,6 @@ export function createWorker(config: WorkerConfig) {
 			await finishRequest(config.db, row.id, {
 				ok: false,
 				output: `not run: ${err.message}`,
-				eraseToken: true,
 			});
 			log.warning("request not run", { id: row.id, reason: err.message });
 			return false;
@@ -194,7 +233,6 @@ export function createWorker(config: WorkerConfig) {
 		await finishRequest(config.db, row.id, {
 			ok,
 			output: result.output + tail,
-			eraseToken: request.kind === "save-connection",
 		});
 		log.info("request finished", {
 			id: row.id,
@@ -210,6 +248,12 @@ export function createWorker(config: WorkerConfig) {
 			);
 		if (request.kind === "promote-connection" && ok)
 			await slack(`HA fleet: next connection promoted by ${row.requestedBy}`);
+		if (request.kind === "connect")
+			await slack(
+				ok
+					? `HA fleet: Cloudflare account connected by ${row.requestedBy}`
+					: `HA fleet: connecting a Cloudflare account failed (asked by ${row.requestedBy})`,
+			);
 		return true;
 	}
 
@@ -222,7 +266,6 @@ export function createWorker(config: WorkerConfig) {
 			await finishRequest(config.db, row.id, {
 				ok: false,
 				output: `refused: ${parsed.reason}`,
-				eraseToken: true,
 			});
 			log.warning("request refused", { id: row.id, reason: parsed.reason });
 			return true;

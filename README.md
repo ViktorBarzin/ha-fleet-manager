@@ -26,7 +26,7 @@ row. The worker holds the admin keys. Plan:
 | Site `/sites/<slug>` | Progress: the six steps with their times; status, Run now, Rotate tunnel, Move to the next Connection, Show logins, enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first). A Planned Site shows a Service tag box that enrolls it, and Delete this plan |
 | Enroll `/enroll` | slug, Service tag, Profile, Location, time zone, checked with the CLI's patterns (`src/lib/fleet.ts`); an empty Service tag saves a Planned Site |
 | How it works `/how` | the six steps, who does each and how long it took on the test Box, and a diagram of the parts |
-| Connections `/connections` | the current and the next Connection by domain; Save connection (the API token goes on the worker's stdin, then is erased from the row), Move every Site, Promote |
+| Connections `/connections` | the current and the next Connection by domain, with Move every Site and Promote; Cloudflare app: the return address to register, the saved client ID, and Save app (client ID and secret; the secret goes on the worker's stdin, then is erased from the row); Connect: host prefix, optional domain and Sign in with Cloudflare (see below) |
 | History `/history` | every Request, newest first, with its output |
 | USB stick `/stick` | a wizard, one question or command per screen: is the stick FAT32; if not, which computer (this browser's OS offered first, from its user agent), then find the stick and format it with a command that checks the disk is on USB (`src/lib/stick-commands.ts`); then Write to stick, which in Chrome or Edge copies the image's files onto the stick and reads them back. Other browsers get the image to download for Etcher |
 
@@ -59,11 +59,45 @@ through a shell.
 | run | `homelab fleet run <slug>` or `--all` |
 | rotate | `homelab fleet tunnel rotate <slug>` |
 | move | `homelab fleet tunnel move <slug>\|--all <domain>` |
-| save-connection | `homelab fleet connection save --domain=D --host-prefix=P --account-id=A --zone-id=Z`, token on stdin |
+| save-connection | `homelab fleet connection save --domain=D --host-prefix=P --account-id=A --zone-id=Z`, token on stdin. The page no longer makes one; old rows still parse |
 | promote-connection | `homelab fleet connection promote` |
+| save-cloudflare-app | `homelab fleet connection app save --client-id=C`, client secret on stdin |
+| connect | `homelab fleet connection connect --redirect-uri=U --host-prefix=P [--domain=D]`, `{"code","code_verifier"}` as JSON on stdin |
 
-After run, rotate, move, enroll and remove the worker polls status at once;
-after a Connection command it refreshes the cached `connection list --json`.
+After run, rotate, move, enroll, remove and connect the worker polls status
+at once; after a Connection command, and at start, it refreshes the cached
+`connection list --json` and `connection app show --json` (the client ID in
+`cloudflare_app`). When a Request ends, done or failed, the worker erases its
+`api_token`, `client_secret`, `code` and `code_verifier`; the History never
+shows them.
+
+## Sign in with Cloudflare
+
+A Fleet admin connects a client's Cloudflare account without handling an
+API token:
+
+1. Once per client account: in the client's Cloudflare dashboard, Manage
+   Account, OAuth clients, create a private client with the return address
+   the page shows (`<public origin>/connections/callback`), grant type
+   authorization code, token auth method `client_secret_basic` and the
+   scopes `account-api-tokens.write argotunnel.write dns.write
+   zone-waf.write zone.read`. Paste its client ID and secret into Save app.
+2. Sign in with Cloudflare opens `GET /connections/connect` (a sign-in here
+   within the last 10 minutes; otherwise it sends the admin to sign in
+   again). It stores a pending sign-in in `cloudflare_sign_ins` (state and
+   PKCE verifier, 32 random bytes each, the host prefix, the domain and the
+   admin) and redirects to Cloudflare's authorize page with the S256
+   challenge. No cookie holds any of it.
+3. The admin signs in as the client on Cloudflare and approves. Cloudflare
+   sends the browser to `GET /connections/callback?code=&state=`, which takes
+   the pending sign-in once, for the same admin, within 10 minutes, and
+   queues a `connect` Request. Expired rows are deleted on the way.
+4. The worker runs `connection connect`: the CLI swaps the code, makes a
+   permanent API token, saves the Connection, moves every Site and promotes
+   it. If it stops half way, Move every Site and Promote finish the job.
+
+The public origin is `CLOUD_PUBLIC_URL` on Cloud, else the first
+`PUBLIC_ORIGINS` entry; never the request's Host header.
 A Request left `running` by a stopped worker fails with `worker restarted`
 when the next one starts. SIGTERM stops the claiming and waits for the
 Request in hand, so give the pod a termination grace period longer than an

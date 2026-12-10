@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import type { FleetRequest } from "#/lib/fleet";
 import {
+	cloudflareAppInvocation,
 	connectionListInvocation,
 	invocationFor,
 	statusInvocation,
@@ -10,6 +11,10 @@ import {
 const BIN = "/usr/local/bin/homelab";
 const ID = "0123456789abcdef0123456789abcdef";
 const TOKEN = "t".repeat(40);
+const SECRET = "cf-client-secret-0123456789abcdef";
+const CODE = "cf-code.0123456789abcdef";
+const VERIFIER = "dBjftJeZ4CVP-mpw0ZzQdfOkUU9pXHO6Hj8d5O0vA8M";
+const CALLBACK = "https://fleet.example/connections/callback";
 
 describe("invocationFor", () => {
 	const cases: [string, FleetRequest, string[], string | null][] = [
@@ -114,22 +119,77 @@ describe("invocationFor", () => {
 			["fleet", "connection", "promote"],
 			null,
 		],
+		[
+			"save-cloudflare-app, the secret on stdin only",
+			{
+				kind: "save-cloudflare-app",
+				client_id: "client-1",
+				client_secret: SECRET,
+			},
+			["fleet", "connection", "app", "save", "--client-id=client-1"],
+			SECRET,
+		],
+		[
+			"connect, the code and verifier on stdin as JSON",
+			{
+				kind: "connect",
+				code: CODE,
+				code_verifier: VERIFIER,
+				redirect_uri: CALLBACK,
+				host_prefix: "fleet-",
+				domain: "example.org",
+			},
+			[
+				"fleet",
+				"connection",
+				"connect",
+				`--redirect-uri=${CALLBACK}`,
+				"--host-prefix=fleet-",
+				"--domain=example.org",
+			],
+			JSON.stringify({ code: CODE, code_verifier: VERIFIER }),
+		],
+		[
+			"connect without a domain",
+			{
+				kind: "connect",
+				code: CODE,
+				code_verifier: VERIFIER,
+				redirect_uri: CALLBACK,
+				host_prefix: "",
+				domain: null,
+			},
+			[
+				"fleet",
+				"connection",
+				"connect",
+				`--redirect-uri=${CALLBACK}`,
+				"--host-prefix=",
+			],
+			JSON.stringify({ code: CODE, code_verifier: VERIFIER }),
+		],
 	];
 
 	test.each(cases)("%s", (_name, request, args, stdin) => {
 		const invocation = invocationFor(BIN, request);
 		expect(invocation).toEqual({ argv: [BIN, ...args], stdin });
-		expect(invocation.argv.join(" ")).not.toContain(TOKEN);
+		const argv = invocation.argv.join(" ");
+		for (const secret of [TOKEN, SECRET, CODE, VERIFIER])
+			expect(argv).not.toContain(secret);
 	});
 });
 
-test("the status and connection list calls ask for JSON", () => {
+test("the status, connection list and app show calls ask for JSON", () => {
 	expect(statusInvocation(BIN)).toEqual({
 		argv: [BIN, "fleet", "status", "--json"],
 		stdin: null,
 	});
 	expect(connectionListInvocation(BIN)).toEqual({
 		argv: [BIN, "fleet", "connection", "list", "--json"],
+		stdin: null,
+	});
+	expect(cloudflareAppInvocation(BIN)).toEqual({
+		argv: [BIN, "fleet", "connection", "app", "show", "--json"],
 		stdin: null,
 	});
 });

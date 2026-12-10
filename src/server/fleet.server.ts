@@ -1,7 +1,8 @@
 /**
  * The web app's data. Its one write is a queued Request (contract 5): the
  * worker does the work. Reads come from the worker's caches (site_status,
- * connections) and the Request history, which never shows an API token.
+ * connections, cloudflare_app) and the Request history, which never shows
+ * a Request's secrets (SECRET_ARGS).
  */
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 
@@ -14,10 +15,12 @@ import {
 	type RequestKind,
 	type RequestState,
 	requestColumns,
+	SECRET_ARGS,
 	type SiteStatus,
 } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import {
+	cloudflareApp,
 	connections,
 	plannedSites,
 	requests,
@@ -228,11 +231,22 @@ export async function listConnections(db: Db): Promise<ConnectionView[]> {
 	return rows.map((row) => row.payload);
 }
 
+/** The saved Cloudflare OAuth app's client ID, or null when none is saved. */
+export async function getCloudflareClientId(db: Db): Promise<string | null> {
+	const [row] = await db
+		.select({ clientId: cloudflareApp.clientId })
+		.from(cloudflareApp)
+		.where(eq(cloudflareApp.id, 1));
+	return row?.clientId ?? null;
+}
+
+const SECRET_NAMES: ReadonlySet<string> = new Set(SECRET_ARGS);
+
 export interface RequestView {
 	id: number;
 	kind: RequestKind;
 	slug: string | null;
-	/** The arguments, without api_token. */
+	/** The arguments, without SECRET_ARGS. */
 	args: Record<string, string>;
 	requestedBy: string;
 	state: RequestState;
@@ -253,7 +267,9 @@ export async function listRequests(
 		.orderBy(desc(requests.id))
 		.limit(opts.limit);
 	return rows.map((row) => {
-		const { api_token: _token, ...args } = row.args;
+		const args = Object.fromEntries(
+			Object.entries(row.args).filter(([name]) => !SECRET_NAMES.has(name)),
+		);
 		return {
 			id: row.id,
 			kind: row.kind as RequestKind,

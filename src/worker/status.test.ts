@@ -9,14 +9,17 @@ import {
 
 import type { ConnectionView, SiteStatus } from "#/lib/fleet";
 import {
+	cloudflareApp,
 	connections,
 	plannedSites,
 	siteStatus,
 } from "#/server/db/schema.server";
 import { adminUrl, testDb } from "#/test/db";
 import {
+	parseCloudflareAppOutput,
 	parseConnectionOutput,
 	parseStatusOutput,
+	storeCloudflareApp,
 	storeConnections,
 	storeStatus,
 } from "./status";
@@ -87,6 +90,20 @@ test("parseConnectionOutput keeps only well-formed slots", () => {
 	expect(parseConnectionOutput("oops").ok).toBe(false);
 });
 
+test("parseCloudflareAppOutput takes the saved client ID or none", () => {
+	expect(parseCloudflareAppOutput('{"client_id": "client-1"}')).toEqual({
+		ok: true,
+		clientId: "client-1",
+	});
+	expect(parseCloudflareAppOutput('{"client_id": null}')).toEqual({
+		ok: true,
+		clientId: null,
+	});
+	expect(parseCloudflareAppOutput('{"client_id": "a b"}').ok).toBe(false);
+	expect(parseCloudflareAppOutput("[]").ok).toBe(false);
+	expect(parseCloudflareAppOutput("oops").ok).toBe(false);
+});
+
 let t: Awaited<ReturnType<typeof testDb>>;
 beforeAll(async () => {
 	if (adminUrl) t = await testDb("status_test");
@@ -99,6 +116,7 @@ beforeEach(async () => {
 	await t.db.delete(siteStatus);
 	await t.db.delete(connections);
 	await t.db.delete(plannedSites);
+	await t.db.delete(cloudflareApp);
 });
 
 describe.skipIf(!adminUrl)("storeStatus", () => {
@@ -198,6 +216,19 @@ describe.skipIf(!adminUrl)("storeConnections", () => {
 		const rows = await t.db.select().from(connections);
 		expect(rows.map((r) => r.payload)).toEqual([
 			{ ...b, state: "next", domain: "example.org" },
+		]);
+	});
+});
+
+describe.skipIf(!adminUrl)("storeCloudflareApp", () => {
+	test("keeps one row with the newest client ID", async () => {
+		const t0 = new Date("2026-12-09T10:00:00Z");
+		const t1 = new Date("2026-12-09T10:10:00Z");
+		await storeCloudflareApp(t.db, null, t0);
+		await storeCloudflareApp(t.db, "client-1", t1);
+		const rows = await t.db.select().from(cloudflareApp);
+		expect(rows.map((r) => [r.clientId, r.polledAt])).toEqual([
+			["client-1", t1],
 		]);
 	});
 });

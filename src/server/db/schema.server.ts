@@ -4,16 +4,18 @@
  * migrations to drizzle/. Migrations are additive (expand, then contract in
  * a later release), so the previous image stays a working rollback.
  *
- * The web app writes only `requests` (queued rows), `reveals` and
- * `planned_sites`. The worker claims and finishes `requests` and owns
- * `site_status` and `connections`, its caches of `homelab fleet status
- * --json` and `connection list --json`; a status poll deletes the plan of
- * every Site it returns.
+ * The web app writes only `requests` (queued rows), `reveals`,
+ * `planned_sites` and `cloudflare_sign_ins`. The worker claims and finishes
+ * `requests` and owns `site_status`, `connections` and `cloudflare_app`, its
+ * caches of `homelab fleet status --json`, `connection list --json` and
+ * `connection app show --json`; a status poll deletes the plan of every
+ * Site it returns.
  */
 import {
 	bigserial,
 	customType,
 	index,
+	integer,
 	pgTable,
 	text,
 	timestamp,
@@ -45,7 +47,7 @@ export const requests = pgTable(
 	"requests",
 	{
 		id: bigserial("id", { mode: "number" }).primaryKey(),
-		/** enroll | remove | run | rotate | move | save-connection | promote-connection */
+		/** A RequestKind (src/lib/fleet.ts), e.g. enroll, move or connect. */
 		kind: text("kind").notNull(),
 		/** The Site; null for every Site (run, move) or none (connections). */
 		slug: text("slug"),
@@ -102,6 +104,33 @@ export const plannedSites = pgTable("planned_sites", {
 	location: text("location").notNull().default(""),
 	timezone: text("timezone").notNull(),
 	createdBy: text("created_by").notNull(),
+	createdAt: at("created_at").defaultNow().notNull(),
+});
+
+/**
+ * The fleet's Cloudflare OAuth app, from `homelab fleet connection app show
+ * --json`: one row, id 1. The secret stays in Vault; only the ID is here.
+ */
+export const cloudflareApp = pgTable("cloudflare_app", {
+	id: integer("id").primaryKey(),
+	/** Null until a Fleet admin saves the app. */
+	clientId: text("client_id"),
+	polledAt: at("polled_at").notNull(),
+});
+
+/**
+ * A Sign in with Cloudflare that has not come back yet. The callback takes
+ * its row once, for the same Fleet admin, within 10 minutes.
+ */
+export const cloudflareSignIns = pgTable("cloudflare_sign_ins", {
+	/** The OAuth state: 32 random bytes, base64url. */
+	state: text("state").primaryKey(),
+	/** The PKCE verifier: 32 random bytes, base64url. */
+	codeVerifier: text("code_verifier").notNull(),
+	hostPrefix: text("host_prefix").notNull(),
+	domain: text("domain"),
+	/** The Fleet admin's username. */
+	who: text("who").notNull(),
 	createdAt: at("created_at").defaultNow().notNull(),
 });
 

@@ -174,6 +174,14 @@ const control = Bun.serve({
 				on conflict (slot) do update set payload = excluded.payload`;
 			return Response.json({ ok: true });
 		}
+		if (pathname === "/cloudflare-app") {
+			// The row the worker writes from `connection app show --json`.
+			const clientId = body.client_id === null ? null : String(body.client_id);
+			await database.client`insert into cloudflare_app (id, client_id, polled_at)
+				values (1, ${clientId}, now())
+				on conflict (id) do update set client_id = excluded.client_id`;
+			return Response.json({ ok: true });
+		}
 		if (pathname === "/silent-request") {
 			// A row written without NOTIFY: only a resync can show it.
 			await database.client`insert into requests (kind, slug, requested_by) values ('rotate', ${String(body.slug)}, 'nobody')`;
@@ -200,6 +208,8 @@ const control = Bun.serve({
 			await database.client`delete from site_status`;
 			await database.client`delete from connections`;
 			await database.client`delete from reveals`;
+			await database.client`delete from cloudflare_app`;
+			await database.client`delete from cloudflare_sign_ins`;
 			return Response.json({ ok: true });
 		}
 		if (pathname === "/reveals") {

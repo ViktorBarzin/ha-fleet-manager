@@ -100,7 +100,7 @@ test("Show logins needs a fresh sign-in, shows both logins with codes and is rec
 	});
 });
 
-test("Save connection needs a fresh sign-in and never shows the token again", async ({
+test("Save Cloudflare app needs a fresh sign-in and never shows the secret again", async ({
 	browser,
 }) => {
 	await call("/connection", {
@@ -114,15 +114,23 @@ test("Save connection needs a fresh sign-in and never shows the token again", as
 		},
 	});
 	const page = await signedInPage(browser, who, "/connections");
+	const errors = collectErrors(page);
 	await expect(page.getByTestId("connections")).toContainText("example.com");
-	const token = "cf-e2e-token-0123456789abcdef";
+	await expect(page.getByTestId("callback-url")).toHaveText(
+		/^http:\/\/127\.0\.0\.1:\d+\/connections\/callback$/,
+	);
+	await expect(page.getByTestId("client-id")).toHaveText("none yet");
+	await expect(
+		page.getByRole("button", { name: "Sign in with Cloudflare" }),
+	).toBeDisabled();
+	await expect(page.getByText("Save the Cloudflare app first.")).toBeVisible();
+	await expect(page.getByLabel("API token")).toHaveCount(0);
+
+	const secret = "cf-e2e-client-secret-0123456789";
 	async function fill() {
-		await page.getByLabel("Domain").fill("example.org");
-		await page.getByLabel("Host prefix").fill("fleetb-");
-		await page.getByLabel("Account ID").fill(ID);
-		await page.getByLabel("Zone ID").fill(ID);
-		await page.getByLabel("API token").fill(token);
-		await page.getByRole("button", { name: "Save connection" }).click();
+		await page.getByLabel("Client ID").fill("e2e-client-1");
+		await page.getByLabel("Client secret").fill(secret);
+		await page.getByRole("button", { name: "Save app" }).click();
 	}
 	await call("/age-sessions");
 	await fill();
@@ -132,12 +140,109 @@ test("Save connection needs a fresh sign-in and never shows the token again", as
 	await page.getByRole("link", { name: "Sign in again" }).click();
 	await expect(page).toHaveURL(/\/connections$/);
 	await fill();
-	await expect(page.getByText("Queued. The worker checks")).toBeVisible();
-	const [saved] = await storedRequests();
-	expect(saved?.kind).toBe("save-connection");
-	expect(saved?.args.domain).toBe("example.org");
+	await expect(page.getByText("Queued. The worker saves it")).toBeVisible();
+	expect(await storedRequests()).toEqual([
+		{
+			kind: "save-cloudflare-app",
+			slug: null,
+			args: { client_id: "e2e-client-1", client_secret: secret },
+			requested_by: who,
+			state: "queued",
+		},
+	]);
+
+	// The worker's next app show refreshes the page.
+	await call("/cloudflare-app", { client_id: "e2e-client-1" });
+	await page.reload();
+	await expect(page.getByTestId("client-id")).toHaveText("e2e-client-1");
 
 	await page.goto("/history");
-	await expect(page.getByTestId("request")).toContainText("Save connection");
-	expect(await page.content()).not.toContain(token);
+	await expect(page.getByTestId("request")).toContainText(
+		"Save Cloudflare app",
+	);
+	expect(await page.content()).not.toContain(secret);
+	expect(errors).toEqual([]);
+});
+
+test("Sign in with Cloudflare sends PKCE to Cloudflare, and the callback queues one connect, once", async ({
+	browser,
+}) => {
+	await call("/cloudflare-app", { client_id: "e2e-client-1" });
+	const page = await signedInPage(browser, who, "/connections");
+	const errors = collectErrors(page);
+	// Never reach the real Cloudflare. A route handler does not see a
+	// navigation that comes from a redirect, so read our own 302 instead of
+	// following it, and refuse anything bound for Cloudflare as well.
+	let authorize: URL | null = null;
+	await page
+		.context()
+		.route("https://dash.cloudflare.com/**", (route) => route.abort());
+	await page.context().route("**/connections/connect?**", async (route) => {
+		const response = await route.fetch({ maxRedirects: 0 });
+		authorize = new URL(response.headers().location ?? "");
+		return route.fulfill({ status: 200, body: "stopped before Cloudflare" });
+	});
+	await page.getByLabel("Host prefix").fill("-bad");
+	await expect(
+		page.getByRole("button", { name: "Sign in with Cloudflare" }),
+	).toBeDisabled();
+	await page.getByLabel("Host prefix").fill("fleetb-");
+	await page.getByRole("link", { name: "Sign in with Cloudflare" }).click();
+	await expect.poll(() => authorize?.pathname).toBe("/oauth2/auth");
+	const sent = authorize as URL | null;
+	if (!sent) throw new Error("Cloudflare was not asked");
+	const origin = new URL(page.url()).origin;
+	const params = Object.fromEntries(sent.searchParams);
+	expect(params).toMatchObject({
+		response_type: "code",
+		client_id: "e2e-client-1",
+		redirect_uri: `${origin}/connections/callback`,
+		scope:
+			"account-api-tokens.write argotunnel.write dns.write zone-waf.write zone.read",
+		code_challenge_method: "S256",
+	});
+	expect(params.state).toMatch(/^[A-Za-z0-9_-]{43}$/);
+	expect(params.code_challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+	const code = "e2e-cloudflare-code-0123456789";
+	const callback = `/connections/callback?code=${code}&state=${params.state}`;
+	await page.goto(callback);
+	await expect(page).toHaveURL(/\/connections\?connect=queued$/);
+	await expect(page.getByTestId("connect-queued")).toContainText(
+		"Connect queued.",
+	);
+	const [queued, ...rest] = await storedRequests();
+	expect(rest).toEqual([]);
+	expect(queued).toMatchObject({
+		kind: "connect",
+		slug: null,
+		requested_by: who,
+		state: "queued",
+		args: {
+			code,
+			redirect_uri: `${origin}/connections/callback`,
+			host_prefix: "fleetb-",
+		},
+	});
+	const verifier = queued?.args.code_verifier ?? "";
+	expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+	// The state is good once only.
+	await page.goto(callback);
+	await expect(page.getByTestId("connect-error")).toContainText(
+		"unknown or was used already",
+	);
+	expect(await storedRequests()).toHaveLength(1);
+
+	await page.goto("/connections/callback?error=access_denied&state=x");
+	await expect(page.getByTestId("connect-error")).toHaveText(
+		"Cloudflare answered access_denied",
+	);
+
+	await page.goto("/history");
+	await expect(page.getByTestId("request")).toContainText("Connect Cloudflare");
+	const html = await page.content();
+	expect(html).not.toContain(code);
+	expect(html).not.toContain(verifier);
+	expect(errors).toEqual([]);
 });

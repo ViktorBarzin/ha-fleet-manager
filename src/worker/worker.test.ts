@@ -16,7 +16,12 @@ import { join, resolve } from "node:path";
 import { eq } from "drizzle-orm";
 
 import type { ConnectionView, SiteStatus } from "#/lib/fleet";
-import { connections, requests, siteStatus } from "#/server/db/schema.server";
+import {
+	cloudflareApp,
+	connections,
+	requests,
+	siteStatus,
+} from "#/server/db/schema.server";
 import { adminUrl, testDb } from "#/test/db";
 import { childEnv } from "./cli";
 import { createWorker, type WorkerConfig } from "./worker";
@@ -24,6 +29,10 @@ import { createWorker, type WorkerConfig } from "./worker";
 const FAKE = resolve(import.meta.dir, "testdata/fake-homelab");
 const ID = "0123456789abcdef0123456789abcdef";
 const TOKEN = "cf-token-0123456789abcdefghij";
+const SECRET = "cf-client-secret-0123456789abcdef";
+const CODE = "cf-code.0123456789abcdef";
+const VERIFIER = "dBjftJeZ4CVP-mpw0ZzQdfOkUU9pXHO6Hj8d5O0vA8M";
+const CALLBACK = "https://fleet.example/connections/callback";
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 
@@ -86,6 +95,7 @@ function worker(
 			FAKE_STDIN: join(dir, "stdin"),
 			FAKE_STATUS: join(dir, "status.json"),
 			FAKE_CONNECTIONS: join(dir, "connections.json"),
+			FAKE_APP: join(dir, "app.json"),
 			...env,
 		},
 		slackWebhookUrl: "https://hooks.example/x",
@@ -126,13 +136,18 @@ beforeEach(async () => {
 	slack = [];
 	setStatus([site()]);
 	writeFileSync(join(dir, "connections.json"), JSON.stringify([current]));
+	writeFileSync(
+		join(dir, "app.json"),
+		JSON.stringify({ client_id: "client-1" }),
+	);
 	await t.db.delete(requests);
+	await t.db.delete(cloudflareApp);
 	await t.db.delete(siteStatus);
 	await t.db.delete(connections);
 });
 
 describe.skipIf(!adminUrl)("the worker", () => {
-	test("at start it fails orphans, caches connections and polls status, with no Slack", async () => {
+	test("at start it fails orphans, caches connections and the Cloudflare app, and polls status, with no Slack", async () => {
 		const orphan = await queue("run", "site-1");
 		await t.db
 			.update(requests)
@@ -144,11 +159,15 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		expect((await request(orphan)).output).toBe("worker restarted");
 		expect(calls()).toEqual([
 			"fleet connection list --json",
+			"fleet connection app show --json",
 			"fleet status --json",
 		]);
 		expect(
 			(await t.db.select().from(connections)).map((r) => r.payload),
 		).toEqual([current]);
+		expect(
+			(await t.db.select().from(cloudflareApp)).map((r) => r.clientId),
+		).toEqual(["client-1"]);
 		expect(
 			(await t.db.select().from(siteStatus)).map((r) => r.payload),
 		).toEqual([site()]);
@@ -164,7 +183,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		expect(row.state).toBe("done");
 		expect(row.output).toContain(`did fleet run site-1`);
 		expect(row.output).toContain("homelab fleet: progress");
-		expect(calls().slice(2)).toEqual([
+		expect(calls().slice(3)).toEqual([
 			"fleet run site-1",
 			"fleet status --json",
 		]);
@@ -189,7 +208,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		]);
 		await queue("run", null);
 		await w.processNext();
-		expect(calls().slice(2, 3)).toEqual(["fleet run --all"]);
+		expect(calls().slice(3, 4)).toEqual(["fleet run --all"]);
 		expect(slack).toEqual([
 			"HA fleet: site-1: Release aaaaaaa -&gt; bbbbbbb; online -&gt; offline",
 		]);
@@ -216,11 +235,85 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		});
 		expect(readFileSync(join(dir, "stdin"), "utf8")).toBe(TOKEN);
 		expect(calls().join("\n")).not.toContain(TOKEN);
-		expect(calls().slice(2)).toEqual([
+		expect(calls().slice(3)).toEqual([
 			`fleet connection save --domain=example.org --host-prefix= --account-id=${ID} --zone-id=${ID}`,
 			"fleet connection list --json",
+			"fleet connection app show --json",
 		]);
 		expect(slack).toEqual(["HA fleet: connection example.org saved by admin"]);
+	});
+
+	test("Save Cloudflare app sends the secret on stdin, erases it and caches the new client ID", async () => {
+		const w = worker();
+		await w.init();
+		writeFileSync(
+			join(dir, "app.json"),
+			JSON.stringify({ client_id: "client-2" }),
+		);
+		const id = await queue("save-cloudflare-app", null, {
+			client_id: "client-2",
+			client_secret: SECRET,
+		});
+		await w.processNext();
+		const row = await request(id);
+		expect(row.state).toBe("done");
+		expect(row.args).toEqual({ client_id: "client-2" });
+		expect(readFileSync(join(dir, "stdin"), "utf8")).toBe(SECRET);
+		expect(calls().join("\n")).not.toContain(SECRET);
+		expect(calls().slice(3)).toEqual([
+			"fleet connection app save --client-id=client-2",
+			"fleet connection list --json",
+			"fleet connection app show --json",
+		]);
+		expect(
+			(await t.db.select().from(cloudflareApp)).map((r) => r.clientId),
+		).toEqual(["client-2"]);
+	});
+
+	test("Connect sends the code and verifier on stdin as JSON, erases them, then refreshes connections and status", async () => {
+		const w = worker();
+		await w.init();
+		const id = await queue("connect", null, {
+			code: CODE,
+			code_verifier: VERIFIER,
+			redirect_uri: CALLBACK,
+			host_prefix: "fleet-",
+		});
+		await w.processNext();
+		const row = await request(id);
+		expect(row.state).toBe("done");
+		expect(row.args).toEqual({ redirect_uri: CALLBACK, host_prefix: "fleet-" });
+		expect(JSON.parse(readFileSync(join(dir, "stdin"), "utf8"))).toEqual({
+			code: CODE,
+			code_verifier: VERIFIER,
+		});
+		const all = calls().join("\n");
+		expect(all).not.toContain(CODE);
+		expect(all).not.toContain(VERIFIER);
+		expect(calls().slice(3)).toEqual([
+			`fleet connection connect --redirect-uri=${CALLBACK} --host-prefix=fleet-`,
+			"fleet status --json",
+			"fleet connection list --json",
+			"fleet connection app show --json",
+		]);
+		expect(slack).toEqual(["HA fleet: Cloudflare account connected by admin"]);
+
+		const failing = worker({ FAKE_FAIL: "connect" });
+		const failed = await queue("connect", null, {
+			code: CODE,
+			code_verifier: VERIFIER,
+			redirect_uri: CALLBACK,
+			host_prefix: "",
+		});
+		await failing.processNext();
+		expect((await request(failed)).state).toBe("failed");
+		expect((await request(failed)).args).toEqual({
+			redirect_uri: CALLBACK,
+			host_prefix: "",
+		});
+		expect(slack.at(-1)).toBe(
+			"HA fleet: connecting a Cloudflare account failed (asked by admin)",
+		);
 	});
 
 	test("a failed command fails the Request with its stderr, and a failed save-connection loses its token too", async () => {
@@ -232,7 +325,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		expect(row.state).toBe("failed");
 		expect(row.output).toContain("homelab fleet: rotate failed on purpose");
 		expect(row.output).toContain("exit code 1");
-		expect(calls().slice(2)).toEqual([
+		expect(calls().slice(3)).toEqual([
 			"fleet tunnel rotate site-1",
 			"fleet status --json",
 		]);
@@ -290,6 +383,7 @@ describe.skipIf(!adminUrl)("the worker's checkout and Vault token", () => {
 		await w.processNext();
 		expect(calls()).toEqual([
 			"fleet connection list --json",
+			"fleet connection app show --json",
 			"fleet status --json",
 			"sync",
 			"fleet run site-1",
@@ -332,7 +426,7 @@ describe.skipIf(!adminUrl)("the worker's checkout and Vault token", () => {
 		await queue("run", "site-1");
 		await w.processNext();
 		const used = readFileSync(join(dir, "tokens"), "utf8").trim().split("\n");
-		expect(used).toEqual(["hvs.t1", "hvs.t2", "hvs.t3", "hvs.t4"]);
+		expect(used).toEqual(["hvs.t1", "hvs.t2", "hvs.t3", "hvs.t4", "hvs.t5"]);
 		expect(revoked).toEqual(used);
 	});
 
