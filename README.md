@@ -65,9 +65,10 @@ through a shell.
 | connect | `homelab fleet connection connect --redirect-uri=U --host-prefix=P [--domain=D]`, `{"code","code_verifier"}` as JSON on stdin |
 
 After run, rotate, move, enroll, remove and connect the worker polls status
-at once; after a Connection command, and at start, it refreshes the cached
-`connection list --json` and `connection app show --json` (the client ID in
-`cloudflare_app`). When a Request ends, done or failed, the worker erases its
+at once; after a Connection command, at start and on every status poll it
+refreshes the cached `connection list --json` and `connection app show --json`
+(the client ID in `cloudflare_app`), so a change made with the CLI shows within
+one poll. When a Request ends, done or failed, the worker erases its
 `api_token`, `client_secret`, `code` and `code_verifier`; the History never
 shows them.
 

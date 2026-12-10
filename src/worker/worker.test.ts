@@ -367,6 +367,19 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		const statusCalls = calls().filter((c) => c === "fleet status --json");
 		expect(statusCalls.length).toBeGreaterThanOrEqual(2);
 	}, 10_000);
+
+	test("on its interval the loop also re-reads the connections and the Cloudflare app", async () => {
+		const w = worker({}, 100);
+		await w.start();
+		await Bun.sleep(450);
+		await w.stop();
+		const lists = calls().filter((c) => c === "fleet connection list --json");
+		const apps = calls().filter(
+			(c) => c === "fleet connection app show --json",
+		);
+		expect(lists.length).toBeGreaterThanOrEqual(3);
+		expect(apps.length).toBeGreaterThanOrEqual(3);
+	}, 10_000);
 });
 
 describe.skipIf(!adminUrl)("the worker's checkout and Vault token", () => {

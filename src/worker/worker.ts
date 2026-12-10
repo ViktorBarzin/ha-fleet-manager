@@ -301,7 +301,11 @@ export function createWorker(config: WorkerConfig) {
 
 	async function run(): Promise<void> {
 		while (!stopping) {
-			if (Date.now() >= nextPoll) await guarded("status poll", pollStatus);
+			if (Date.now() >= nextPoll) {
+				await guarded("status poll", pollStatus);
+				// The CLI is a second writer: re-read what it may have changed.
+				await guarded("connection list", refreshConnections);
+			}
 			if (stopping) break;
 			const worked = await guarded("request", processNext);
 			if (!worked && !stopping)
