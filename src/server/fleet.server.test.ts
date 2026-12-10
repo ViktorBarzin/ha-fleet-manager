@@ -95,10 +95,11 @@ describe.skipIf(!adminUrl)("the web app's data", () => {
 			account_id: ID,
 			zone_id: ID,
 		});
-		await enqueue(t.db, "viktor", {
+		// An old row, queued before the app could no longer make one.
+		await t.db.insert(requests).values({
 			kind: "save-cloudflare-app",
-			client_id: "client-1",
-			client_secret: SECRET,
+			args: { client_id: "client-1", client_secret: SECRET },
+			requestedBy: "viktor",
 		});
 		await enqueue(t.db, "viktor", {
 			kind: "connect",

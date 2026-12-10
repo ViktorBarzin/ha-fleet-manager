@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 import { app } from "../src/app.config";
 import {
@@ -100,7 +100,7 @@ test("Show logins needs a fresh sign-in, shows both logins with codes and is rec
 	});
 });
 
-test("Save Cloudflare app needs a fresh sign-in and never shows the secret again", async ({
+test("Connections has no app form, waits for the infra app and offers the Connect as a link", async ({
 	browser,
 }) => {
 	await call("/connection", {
@@ -116,52 +116,96 @@ test("Save Cloudflare app needs a fresh sign-in and never shows the secret again
 	const page = await signedInPage(browser, who, "/connections");
 	const errors = collectErrors(page);
 	await expect(page.getByTestId("connections")).toContainText("example.com");
-	await expect(page.getByTestId("callback-url")).toHaveText(
-		/^http:\/\/127\.0\.0\.1:\d+\/connections\/callback$/,
-	);
-	await expect(page.getByTestId("client-id")).toHaveText("none yet");
+	await expect(page.getByTestId("client-id")).toHaveText("not set up yet");
 	await expect(
 		page.getByRole("button", { name: "Sign in with Cloudflare" }),
 	).toBeDisabled();
-	await expect(page.getByText("Save the Cloudflare app first.")).toBeVisible();
+	await expect(
+		page.getByText(
+			"The fleet's Cloudflare app is not set up yet (infra stacks/cloudflared).",
+		),
+	).toBeVisible();
+	await expect(page.getByLabel("Client ID")).toHaveCount(0);
+	await expect(page.getByLabel("Client secret")).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Save app" })).toHaveCount(0);
 	await expect(page.getByLabel("API token")).toHaveCount(0);
-
-	const secret = "cf-e2e-client-secret-0123456789";
-	async function fill() {
-		await page.getByLabel("Client ID").fill("e2e-client-1");
-		await page.getByLabel("Client secret").fill(secret);
-		await page.getByRole("button", { name: "Save app" }).click();
-	}
-	await call("/age-sessions");
-	await fill();
-	await expect(page.getByTestId("sign-in-again")).toBeVisible();
-	expect(await storedRequests()).toEqual([]);
-
-	await page.getByRole("link", { name: "Sign in again" }).click();
-	await expect(page).toHaveURL(/\/connections$/);
-	await fill();
-	await expect(page.getByText("Queued. The worker saves it")).toBeVisible();
-	expect(await storedRequests()).toEqual([
-		{
-			kind: "save-cloudflare-app",
-			slug: null,
-			args: { client_id: "e2e-client-1", client_secret: secret },
-			requested_by: who,
-			state: "queued",
-		},
-	]);
 
 	// The worker's next app show refreshes the page.
 	await call("/cloudflare-app", { client_id: "e2e-client-1" });
 	await page.reload();
 	await expect(page.getByTestId("client-id")).toHaveText("e2e-client-1");
-
-	await page.goto("/history");
-	await expect(page.getByTestId("request")).toContainText(
-		"Save Cloudflare app",
+	await expect(page.getByLabel("Host prefix")).toHaveValue("");
+	const origin = new URL(page.url()).origin;
+	const link = page.getByTestId("connect-link");
+	await expect(link).toHaveText(`${origin}/connections/connect?host_prefix=`);
+	await page.getByLabel("Host prefix").fill("fleetb-");
+	await page.getByLabel("Domain").fill("example.org");
+	await expect(link).toHaveText(
+		`${origin}/connections/connect?host_prefix=fleetb-&domain=example.org`,
 	);
-	expect(await page.content()).not.toContain(secret);
+	await expect(
+		page.getByRole("link", { name: "Sign in with Cloudflare" }),
+	).toHaveAttribute(
+		"href",
+		"/connections/connect?host_prefix=fleetb-&domain=example.org",
+	);
+	await page.getByLabel("Domain").fill("example");
+	await expect(link).toHaveCount(0);
+	expect(await storedRequests()).toEqual([]);
 	expect(errors).toEqual([]);
+});
+
+/**
+ * Follow `path`'s redirects one by one with the page's cookies, and stop
+ * before Cloudflare: a route handler misses a navigation that follows a
+ * redirect, so the browser must never follow our 302 there.
+ */
+async function hopsFrom(page: Page, path: string): Promise<URL[]> {
+	const hops = [new URL(path, page.url())];
+	for (let i = 0; i < 12; i += 1) {
+		const at = hops[hops.length - 1] as URL;
+		if (at.hostname === "dash.cloudflare.com") return hops;
+		const res = await page.request.get(at.href, { maxRedirects: 0 });
+		const location = res.headers().location;
+		if (res.status() < 300 || res.status() >= 400 || !location) return hops;
+		hops.push(new URL(location, at));
+	}
+	throw new Error("too many redirects");
+}
+
+test("after a stale sign-in, Sign in with Cloudflare comes back to the same Connect and goes on to Cloudflare", async ({
+	browser,
+}) => {
+	await call("/cloudflare-app", { client_id: "e2e-client-1" });
+	const page = await signedInPage(browser, who, "/connections");
+	await page
+		.context()
+		.route("https://dash.cloudflare.com/**", (route) => route.abort());
+	await call("/age-sessions");
+	const connect = "/connections/connect?host_prefix=fleetb-&domain=example.org";
+	const hops = await hopsFrom(page, connect);
+	const first = hops[1];
+	expect(first?.pathname).toBe("/api/auth/start");
+	expect(first?.searchParams.get("return")).toBe(connect);
+	expect(first?.searchParams.get("login")).toBe("1");
+	const origin = new URL(page.url()).origin;
+	const back = hops.slice(2).filter((u) => u.origin === origin);
+	expect(back.map((u) => `${u.pathname}${u.search}`)).toContain(connect);
+	const last = hops[hops.length - 1];
+	expect(`${last?.origin}${last?.pathname}`).toBe(
+		"https://dash.cloudflare.com/oauth2/auth",
+	);
+	const state = last?.searchParams.get("state") ?? "";
+	expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+	// The pending sign-in kept the fields: the callback queues them.
+	await page.goto(`/connections/callback?code=e2e-code-1&state=${state}`);
+	await expect(page.getByTestId("connect-queued")).toBeVisible();
+	const [queued] = await storedRequests();
+	expect(queued?.args).toMatchObject({
+		host_prefix: "fleetb-",
+		domain: "example.org",
+	});
 });
 
 test("Sign in with Cloudflare sends PKCE to Cloudflare, and the callback queues one connect, once", async ({

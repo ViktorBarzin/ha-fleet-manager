@@ -120,16 +120,6 @@ describe("invocationFor", () => {
 			null,
 		],
 		[
-			"save-cloudflare-app, the secret on stdin only",
-			{
-				kind: "save-cloudflare-app",
-				client_id: "client-1",
-				client_secret: SECRET,
-			},
-			["fleet", "connection", "app", "save", "--client-id=client-1"],
-			SECRET,
-		],
-		[
 			"connect, the code and verifier on stdin as JSON",
 			{
 				kind: "connect",

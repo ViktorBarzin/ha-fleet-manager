@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
 	enrollInput,
+	KIND_LABELS,
 	parseRequest,
 	requestColumns,
 	saveConnectionInput,
@@ -114,11 +115,6 @@ describe("parseRequest", () => {
 			},
 			{ kind: "promote-connection" },
 			{
-				kind: "save-cloudflare-app",
-				client_id: CLIENT_ID,
-				client_secret: SECRET,
-			},
-			{
 				kind: "connect",
 				code: CODE,
 				code_verifier: VERIFIER,
@@ -151,18 +147,6 @@ describe("parseRequest", () => {
 		["promote with a site", "promote-connection", "site-1", {}],
 		["save-connection with a site", "save-connection", "site-1", {}],
 		["move to a bad domain", "move", null, { domain: "-x" }],
-		[
-			"save-cloudflare-app with a site",
-			"save-cloudflare-app",
-			"site-1",
-			{ client_id: CLIENT_ID, client_secret: SECRET },
-		],
-		[
-			"a client secret over two lines",
-			"save-cloudflare-app",
-			null,
-			{ client_id: CLIENT_ID, client_secret: "one\ntwo-0123456789" },
-		],
 		[
 			"connect with a dot in the host prefix",
 			"connect",
@@ -198,6 +182,20 @@ describe("parseRequest", () => {
 		],
 	])("refuses %s", (_name, kind, slug, args) => {
 		expect(parseRequest(kind, slug, args).ok).toBe(false);
+	});
+
+	test("an old Save Cloudflare app is refused: infra sets the app now", () => {
+		expect(
+			parseRequest("save-cloudflare-app", null, {
+				client_id: CLIENT_ID,
+				client_secret: SECRET,
+			}),
+		).toEqual({
+			ok: false,
+			reason:
+				"Save Cloudflare app no longer runs: infra sets the fleet's Cloudflare app (stacks/cloudflared)",
+		});
+		expect(KIND_LABELS["save-cloudflare-app"]).toBe("Save Cloudflare app");
 	});
 
 	test("a finished connect, its code and verifier erased, does not parse", () => {

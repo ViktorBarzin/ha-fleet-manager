@@ -74,7 +74,6 @@ const POLL_AFTER = new Set([
 const CONNECTION_KINDS = new Set([
 	"save-connection",
 	"promote-connection",
-	"save-cloudflare-app",
 	"connect",
 ]);
 

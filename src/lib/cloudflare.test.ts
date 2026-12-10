@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { safeReturnPath } from "@viktorbarzin/auth";
 
 import {
 	authorizeUrl,
 	CLOUDFLARE_SCOPES,
+	CONNECT_PATH,
 	callbackUrl,
+	connectPath,
 	connectQuery,
 	pkceChallenge,
 } from "./cloudflare";
@@ -76,5 +79,32 @@ describe("the Connect query", () => {
 		{ domain: "-x.example.org" },
 	])("refuses %o", (input) => {
 		expect(connectQuery.safeParse(input).success).toBe(false);
+	});
+});
+
+describe("the Connect path", () => {
+	test.each([
+		[{ host_prefix: "", domain: null }, "/connections/connect?host_prefix="],
+		[
+			{ host_prefix: "fleet-", domain: "example.org" },
+			"/connections/connect?host_prefix=fleet-&domain=example.org",
+		],
+	])("%o is %s", (query, path) => {
+		expect(connectPath(query)).toBe(path);
+	});
+
+	test("parses back to the same query, and sign-in comes back to it unchanged", () => {
+		for (const query of [
+			{ host_prefix: "", domain: null },
+			{ host_prefix: "fleet-", domain: "example.org" },
+		]) {
+			const path = connectPath(query);
+			const url = new URL(path, "https://fleet.example");
+			expect(url.pathname).toBe(CONNECT_PATH);
+			expect(connectQuery.parse(Object.fromEntries(url.searchParams))).toEqual(
+				query,
+			);
+			expect(safeReturnPath(path)).toBe(path);
+		}
 	});
 });

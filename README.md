@@ -26,7 +26,7 @@ row. The worker holds the admin keys. Plan:
 | Site `/sites/<slug>` | Progress: the six steps with their times; status, Run now, Rotate tunnel, Move to the next Connection, Show logins, enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first). A Planned Site shows a Service tag box that enrolls it, and Delete this plan |
 | Enroll `/enroll` | slug, Service tag, Profile, Location, time zone, checked with the CLI's patterns (`src/lib/fleet.ts`); an empty Service tag saves a Planned Site |
 | How it works `/how` | the six steps, who does each and how long it took on the test Box, and a diagram of the parts |
-| Connections `/connections` | the current and the next Connection by domain, with Move every Site and Promote; Cloudflare app: the return address to register, the saved client ID, and Save app (client ID and secret; the secret goes on the worker's stdin, then is erased from the row); Connect: host prefix, optional domain and Sign in with Cloudflare (see below) |
+| Connections `/connections` | the current and the next Connection by domain, with Move every Site and Promote; Cloudflare app: the fleet's client ID as the worker cached it, and the return address infra registers; Connect: the steps for the client and the Fleet admin, host prefix, optional domain, Sign in with Cloudflare and the same sign-in as a link to copy (see below) |
 | History `/history` | every Request, newest first, with its output |
 | USB stick `/stick` | a wizard, one question or command per screen: is the stick FAT32; if not, which computer (this browser's OS offered first, from its user agent), then find the stick and format it with a command that checks the disk is on USB (`src/lib/stick-commands.ts`); then Write to stick, which in Chrome or Edge copies the image's files onto the stick and reads them back. Other browsers get the image to download for Etcher |
 
@@ -61,7 +61,7 @@ through a shell.
 | move | `homelab fleet tunnel move <slug>\|--all <domain>` |
 | save-connection | `homelab fleet connection save --domain=D --host-prefix=P --account-id=A --zone-id=Z`, token on stdin. The page no longer makes one; old rows still parse |
 | promote-connection | `homelab fleet connection promote` |
-| save-cloudflare-app | `homelab fleet connection app save --client-id=C`, client secret on stdin |
+| save-cloudflare-app | none: infra sets the Cloudflare app now. The app makes no such Request; an old row is refused and loses its `client_secret` |
 | connect | `homelab fleet connection connect --redirect-uri=U --host-prefix=P [--domain=D]`, `{"code","code_verifier"}` as JSON on stdin |
 
 After run, rotate, move, enroll, remove and connect the worker polls status
@@ -75,25 +75,35 @@ shows them.
 ## Sign in with Cloudflare
 
 A Fleet admin connects a client's Cloudflare account without handling an
-API token:
+API token or the client's password. The fleet has one OAuth app, which
+infra Terraform registers in our own Cloudflare account and keeps private
+(`stacks/cloudflared`). Infra writes its client ID and secret to Vault
+`secret/ha-fleet/_cloudflare_app`; the worker's `connection app show
+--json` caches the client ID in `cloudflare_app`. Until it has one, Sign in
+with Cloudflare stays off.
 
-1. Once per client account: in the client's Cloudflare dashboard, Manage
-   Account, OAuth clients, create a private client with the return address
-   the page shows (`<public origin>/connections/callback`), grant type
-   authorization code, token auth method `client_secret_basic` and the
-   scopes `account-api-tokens.write argotunnel.write dns.write
-   zone-waf.write zone.read`. Paste its client ID and secret into Save app.
-2. Sign in with Cloudflare opens `GET /connections/connect` (a sign-in here
-   within the last 10 minutes; otherwise it sends the admin to sign in
-   again). It stores a pending sign-in in `cloudflare_sign_ins` (state and
-   PKCE verifier, 32 random bytes each, the host prefix, the domain and the
+1. The client creates a free Cloudflare account, buys the domain in it
+   with Cloudflare Registrar (or adds a domain they own and switches its
+   nameservers), and invites the Fleet admin's Cloudflare login as an
+   Administrator under Manage Account > Members.
+2. The Fleet admin accepts the invite. On the Connections page they set
+   the host prefix and, when the sign-in can see more than one domain, the
+   domain. The page shows the same sign-in as a link to copy:
+   `<public origin>/connections/connect?host_prefix=P[&domain=D]`.
+3. Sign in with Cloudflare opens `GET /connections/connect`. It checks the
+   query first. With no sign-in here in the last 10 minutes it sends the
+   admin to sign in again, and the return path is `/connections/connect`
+   with the same checked query, so the browser goes straight on. It
+   stores a pending sign-in in `cloudflare_sign_ins` (state and PKCE
+   verifier, 32 random bytes each, the host prefix, the domain and the
    admin) and redirects to Cloudflare's authorize page with the S256
    challenge. No cookie holds any of it.
-3. The admin signs in as the client on Cloudflare and approves. Cloudflare
-   sends the browser to `GET /connections/callback?code=&state=`, which takes
-   the pending sign-in once, for the same admin, within 10 minutes, and
-   queues a `connect` Request. Expired rows are deleted on the way.
-4. The worker runs `connection connect`: the CLI swaps the code, makes a
+4. The admin signs in to Cloudflare as themselves, picks the client's
+   account and approves. Cloudflare sends the browser to
+   `GET /connections/callback?code=&state=`, which takes the pending
+   sign-in once, for the same admin, within 10 minutes, and queues a
+   `connect` Request. Expired rows are deleted on the way.
+5. The worker runs `connection connect`: the CLI swaps the code, makes a
    permanent API token, saves the Connection, moves every Site and promotes
    it. If it stops half way, Move every Site and Promote finish the job.
 

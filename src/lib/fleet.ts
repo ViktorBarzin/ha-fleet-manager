@@ -20,8 +20,6 @@ export const HOST_PREFIX_RE = /^[a-z0-9-]{0,30}$/;
 export const CONNECT_HOST_PREFIX_RE = /^([a-z0-9][a-z0-9-]{0,29})?$/;
 /** A Cloudflare OAuth client ID. */
 export const CLIENT_ID_RE = /^[A-Za-z0-9._-]{1,200}$/;
-/** A Cloudflare OAuth client secret: one line of printable ASCII. */
-export const CLIENT_SECRET_RE = /^[\x21-\x7e]{8,512}$/;
 /** An OAuth authorization code: printable ASCII, no space. */
 export const OAUTH_CODE_RE = /^[\x21-\x7e]{1,2048}$/;
 /** A PKCE code verifier (RFC 7636, section 4.1). */
@@ -34,6 +32,11 @@ export const CLOUDFLARE_ID_RE = /^[a-f0-9]{32}$/;
 export const API_TOKEN_RE = /^[A-Za-z0-9_-]{20,200}$/;
 export const RELEASE_RE = /^[a-f0-9]{40}$/;
 
+/**
+ * Every kind the History may show. `save-cloudflare-app` no longer runs
+ * (infra sets the fleet's Cloudflare app): old rows keep their label, and
+ * parseRequest refuses them.
+ */
 export const REQUEST_KINDS = [
 	"enroll",
 	"remove",
@@ -106,14 +109,6 @@ export const saveConnectionInput = z.object({
 });
 export type SaveConnectionInput = z.infer<typeof saveConnectionInput>;
 
-export const saveCloudflareAppInput = z.object({
-	client_id: z.string().regex(CLIENT_ID_RE, "a Cloudflare OAuth client ID"),
-	client_secret: z
-		.string()
-		.regex(CLIENT_SECRET_RE, "a Cloudflare OAuth client secret"),
-});
-export type SaveCloudflareAppInput = z.infer<typeof saveCloudflareAppInput>;
-
 /** What `connect` gets once Cloudflare sent the Fleet admin back with a code. */
 export interface ConnectInput {
 	code: string;
@@ -126,7 +121,8 @@ export interface ConnectInput {
 
 /**
  * The arguments a Request may hold only until it ends: the worker erases
- * them from the row, and the History never shows them.
+ * them from the row, and the History never shows them. `client_secret` is
+ * an old Save Cloudflare app row's.
  */
 export const SECRET_ARGS = [
 	"api_token",
@@ -148,14 +144,12 @@ export type FleetRequest =
 	| { kind: "move"; slug: string | null; domain: string }
 	| ({ kind: "save-connection" } & SaveConnectionInput)
 	| { kind: "promote-connection" }
-	| ({ kind: "save-cloudflare-app" } & SaveCloudflareAppInput)
 	| ({ kind: "connect" } & ConnectInput);
 
 const empty = z.object({}).strict();
 const enrollArgs = enrollInput.omit({ slug: true }).strict();
 const moveArgs = z.object({ domain }).strict();
 const saveConnectionArgs = saveConnectionInput.strict();
-const saveCloudflareAppArgs = saveCloudflareAppInput.strict();
 /** A Connect with no domain stores none. */
 const connectArgs = z
 	.object({
@@ -242,13 +236,12 @@ export function parseRequest(
 			if (!parsed.success) return argsError(kind, parsed.error);
 			return { ok: true, request: { kind } };
 		}
-		case "save-cloudflare-app": {
-			const refused = namesNoSite();
-			if (refused) return refused;
-			const parsed = saveCloudflareAppArgs.safeParse(raw);
-			if (!parsed.success) return argsError(kind, parsed.error);
-			return { ok: true, request: { kind, ...parsed.data } };
-		}
+		case "save-cloudflare-app":
+			return {
+				ok: false,
+				reason:
+					"Save Cloudflare app no longer runs: infra sets the fleet's Cloudflare app (stacks/cloudflared)",
+			};
 		case "connect": {
 			const refused = namesNoSite();
 			if (refused) return refused;
@@ -290,10 +283,6 @@ export function requestColumns(request: FleetRequest): {
 		}
 		case "promote-connection":
 			return { kind: request.kind, slug: null, args: {} };
-		case "save-cloudflare-app": {
-			const { kind, ...args } = request;
-			return { kind, slug: null, args };
-		}
 		case "connect": {
 			const { kind, domain: named, ...args } = request;
 			return {

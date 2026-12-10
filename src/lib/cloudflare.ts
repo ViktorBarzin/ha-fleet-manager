@@ -1,9 +1,11 @@
 /**
- * Sign in with Cloudflare (OAuth 2.0 authorization code with PKCE). The
- * Fleet admin signs in as the client on Cloudflare; Cloudflare sends the
- * browser back to CALLBACK_PATH with a code, and the worker's `homelab
- * fleet connection connect` swaps it for a token. Client safe: no server
- * imports, so the Connections page shows the same scopes and address.
+ * Sign in with Cloudflare (OAuth 2.0 authorization code with PKCE) through
+ * the fleet's one Cloudflare app, which infra registers in our own account.
+ * The Fleet admin, a member of the client's account, signs in as themselves
+ * and picks that account; Cloudflare sends the browser back to
+ * CALLBACK_PATH with a code, and the worker's `homelab fleet connection
+ * connect` swaps it for a token. Client safe: no server imports, so the
+ * Connections page builds the same links.
  */
 import { z } from "zod";
 
@@ -12,6 +14,9 @@ import { CONNECT_HOST_PREFIX_RE, DOMAIN_RE } from "./fleet";
 export const AUTHORIZE_URL = "https://dash.cloudflare.com/oauth2/auth";
 export const CONNECT_PATH = "/connections/connect";
 export const CALLBACK_PATH = "/connections/callback";
+/** Why Sign in waits: the worker has cached no client ID from infra. */
+export const NO_APP =
+	"The fleet's Cloudflare app is not set up yet (infra stacks/cloudflared).";
 
 /** What `connect` needs to mint the Connection's API token, and no more. */
 export const CLOUDFLARE_SCOPES = [
@@ -84,3 +89,10 @@ export const connectQuery = z.object({
 		),
 });
 export type ConnectQuery = z.infer<typeof connectQuery>;
+
+/** CONNECT_PATH with a checked query; a null domain is left out. */
+export function connectPath(query: ConnectQuery): string {
+	const params = new URLSearchParams({ host_prefix: query.host_prefix });
+	if (query.domain !== null) params.set("domain", query.domain);
+	return `${CONNECT_PATH}?${params}`;
+}

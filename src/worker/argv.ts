@@ -2,8 +2,8 @@
  * A Request as the argv of `homelab fleet ...` (infra cli/, contract 4). The
  * worker runs it with no shell. Flags take the `--name=value` form, so a
  * value that starts with a dash (a Location can) is never read as a flag.
- * Secrets go on stdin, never into argv: the Cloudflare API token, the
- * OAuth client secret, and a Connect's code and verifier (as JSON).
+ * Secrets go on stdin, never into argv: the Cloudflare API token and a
+ * Connect's code and verifier (as JSON).
  */
 import type { FleetRequest } from "#/lib/fleet";
 
@@ -54,11 +54,6 @@ function args(request: FleetRequest): { args: string[]; stdin: string | null } {
 			};
 		case "promote-connection":
 			return { args: ["connection", "promote"], stdin: null };
-		case "save-cloudflare-app":
-			return {
-				args: ["connection", "app", "save", `--client-id=${request.client_id}`],
-				stdin: request.client_secret,
-			};
 		case "connect":
 			return {
 				args: [

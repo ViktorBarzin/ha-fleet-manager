@@ -16,7 +16,6 @@ import {
 	type FleetRequest,
 	planInput,
 	SLUG_RE,
-	saveCloudflareAppInput,
 } from "#/lib/fleet";
 import type { BootEntry } from "#/lib/stages";
 import { bootEntries, enrollmentEvents } from "./boot.server";
@@ -169,7 +168,7 @@ export const getConnections = createServerFn({ method: "GET" }).handler(
 	},
 );
 
-/** The saved Cloudflare app's client ID and the return address to register for it. */
+/** The fleet's Cloudflare app client ID, as the worker cached it, and the return address infra registers. */
 export const getCloudflareApp = createServerFn({ method: "GET" }).handler(
 	async () => {
 		await fleetAdmin();
@@ -247,28 +246,6 @@ export const dropPlan = createServerFn({ method: "POST" })
 		const { source } = await caller();
 		await deletePlan(pool.getDb(), data.slug, source);
 		return { slug: data.slug };
-	});
-
-export type FreshAnswer<T> =
-	| ({ kind: "done" } & T)
-	| { kind: "sign-in-again"; url: string };
-
-/** Save the Cloudflare app; needs a sign-in within the last 10 minutes. */
-export const saveCloudflareApp = createServerFn({ method: "POST" })
-	.validator(saveCloudflareAppInput.extend({ returnTo }))
-	.handler(async ({ data }): Promise<FreshAnswer<{ id: number }>> => {
-		const http = getRequest();
-		const user = await requireFleetAdmin(http);
-		const { returnTo: back, ...input } = data;
-		const again = await staleSignIn(http, user, back);
-		if (again) return { kind: "sign-in-again", url: again };
-		const id = await enqueue(
-			pool.getDb(),
-			user.username,
-			{ kind: "save-cloudflare-app", ...input },
-			sanitizeClientId(http.headers.get(CLIENT_ID_HEADER)),
-		);
-		return { kind: "done", id };
 	});
 
 export const promoteConnection = createServerFn({ method: "POST" }).handler(

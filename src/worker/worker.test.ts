@@ -243,31 +243,24 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		expect(slack).toEqual(["HA fleet: connection example.org saved by admin"]);
 	});
 
-	test("Save Cloudflare app sends the secret on stdin, erases it and caches the new client ID", async () => {
+	test("a leftover Save Cloudflare app is refused, runs nothing and loses its secret", async () => {
 		const w = worker();
 		await w.init();
-		writeFileSync(
-			join(dir, "app.json"),
-			JSON.stringify({ client_id: "client-2" }),
-		);
 		const id = await queue("save-cloudflare-app", null, {
 			client_id: "client-2",
 			client_secret: SECRET,
 		});
-		await w.processNext();
+		expect(await w.processNext()).toBe(true);
 		const row = await request(id);
-		expect(row.state).toBe("done");
+		expect(row.state).toBe("failed");
+		expect(row.output).toBe(
+			"refused: Save Cloudflare app no longer runs: infra sets the fleet's Cloudflare app (stacks/cloudflared)",
+		);
 		expect(row.args).toEqual({ client_id: "client-2" });
-		expect(readFileSync(join(dir, "stdin"), "utf8")).toBe(SECRET);
-		expect(calls().join("\n")).not.toContain(SECRET);
-		expect(calls().slice(3)).toEqual([
-			"fleet connection app save --client-id=client-2",
-			"fleet connection list --json",
-			"fleet connection app show --json",
-		]);
+		expect(calls().slice(3)).toEqual([]);
 		expect(
 			(await t.db.select().from(cloudflareApp)).map((r) => r.clientId),
-		).toEqual(["client-2"]);
+		).toEqual(["client-1"]);
 	});
 
 	test("Connect sends the code and verifier on stdin as JSON, erases them, then refreshes connections and status", async () => {

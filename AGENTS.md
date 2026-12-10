@@ -234,7 +234,8 @@ together:
   parses the stored row again before it runs it.
 - The worker (`src/worker`, entry `src/entrypoints/worker.ts`) runs the CLI
   with no shell and every secret on stdin, and erases `SECRET_ARGS`
-  (`src/lib/fleet.ts`: API token, client secret, OAuth code and verifier)
+  (`src/lib/fleet.ts`: API token, OAuth code and verifier, and an old
+  Save Cloudflare app row's client secret)
   from a Request's args when it ends. The History never shows them.
 - Words in the UI follow the fleet glossary: Site, Box, Service tag,
   Enrollment, Run, Release, Connection, Move, Rotation, Request, Fleet admin,

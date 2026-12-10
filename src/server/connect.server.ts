@@ -11,7 +11,9 @@ import { and, eq, lt } from "drizzle-orm";
 import {
 	authorizeUrl,
 	callbackUrl,
+	connectPath,
 	connectQuery,
+	NO_APP,
 	randomToken,
 } from "#/lib/cloudflare";
 import { OAUTH_CODE_RE } from "#/lib/fleet";
@@ -164,23 +166,25 @@ function back(note: { connect: "queued" } | { connect_error: string }) {
 	return redirect(`${CONNECTIONS}?${new URLSearchParams(note)}`, 303);
 }
 
-/** GET /connections/connect?host_prefix=&domain= */
+/**
+ * GET /connections/connect?host_prefix=&domain=. A stale sign-in signs in
+ * again and comes back here with the same checked query.
+ */
 export async function connectStart(request: Request): Promise<Response> {
 	const user = await requireFleetAdmin(request);
-	const again = await staleSignIn(request, user, CONNECTIONS);
+	const query = connectQuery.safeParse(
+		Object.fromEntries(new URL(request.url).searchParams),
+	);
+	if (!query.success)
+		return back({ connect_error: "The host prefix or domain is not valid." });
+	const again = await staleSignIn(request, user, connectPath(query.data));
 	if (again) return redirect(again, 302);
 	const origin = publicOrigin();
 	if (origin === null)
 		return back({ connect_error: "The app's public address is not set." });
 	const db = pool.getDb();
 	const clientId = await getCloudflareClientId(db);
-	if (clientId === null)
-		return back({ connect_error: "Save the Cloudflare app first." });
-	const query = connectQuery.safeParse(
-		Object.fromEntries(new URL(request.url).searchParams),
-	);
-	if (!query.success)
-		return back({ connect_error: "The host prefix or domain is not valid." });
+	if (clientId === null) return back({ connect_error: NO_APP });
 	const target = await startConnect(db, {
 		who: user.username,
 		clientId,
