@@ -69,7 +69,8 @@ export function Online({ online }: { online: boolean }) {
 }
 
 export function RunResult({ run }: { run: RunStatus | null }) {
-	if (!run) return <span className="text-muted-foreground">no Run yet</span>;
+	if (!run)
+		return <span className="text-muted-foreground">not applied yet</span>;
 	const kind =
 		run.result === "ok" ? "good" : run.result === "failed" ? "bad" : "quiet";
 	return (

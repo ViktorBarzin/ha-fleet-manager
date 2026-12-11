@@ -311,7 +311,9 @@ together:
   state instead of failing.
 - Words in the UI follow the fleet glossary: Site, Box, Service tag,
   Enrollment, Run, Release, Rotation, Request, Fleet admin, Installer login,
-  fleet default.
+  fleet default. One exception: buttons and labels call a Run "apply
+  config" ("Apply config now", "Last apply"), since "Run" alone did not say
+  what it does; code and the Request kind stay `run`.
 - jsonb columns use the `jsonb` helper in `schema.server.ts`, not Drizzle's:
   Drizzle's stores a JSON string through Bun SQL.
 - This repo is public: no client names, client domains, addresses or

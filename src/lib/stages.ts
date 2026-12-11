@@ -72,7 +72,7 @@ function eventAt(events: BootEvent[] | null, kind: string): string | null {
 
 export function siteStage(input: StageInput): Stage {
 	const { now, plan, enroll, entry, events, status } = input;
-	// A status means the fleet has the Site; with a Run, its install is behind it.
+	// A status means the fleet has the Site; with a Run (an apply), its install is behind it.
 	const installedBefore = status?.run != null;
 	const live = status?.online === true && status.run?.result === "ok";
 
@@ -196,14 +196,14 @@ export function siteStage(input: StageInput): Stage {
 	if (status?.run?.result === "failed")
 		return of(
 			"problem",
-			"The last Run failed",
-			"Open Requests or run it again to see why.",
+			"The last apply failed",
+			"Open Requests or apply the config again to see why.",
 			status.run.finished_at,
 		);
 	return of(
 		"done",
 		"Live",
-		"The Box is online and its last Run was good.",
+		"The Box is online and its last apply was good.",
 		status?.run?.finished_at ?? null,
 	);
 }

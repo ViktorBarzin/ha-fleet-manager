@@ -71,7 +71,7 @@ const STEPS: {
 		n: 6,
 		title: "Live",
 		who: "Worker",
-		what: "Every 10 minutes the worker asks the Box for its status over the VPN. Online with a good Run is Live. Hand the logins to the Installer.",
+		what: "Every 10 minutes the worker asks the Box for its status over the VPN. Online with a good last apply is Live. Hand the logins to the Installer.",
 		time: "within 10 min",
 		shows: "Joining the VPN, then Live",
 	},
@@ -136,8 +136,8 @@ function HowPage() {
 				</ol>
 				<p className="text-sm text-muted-foreground">
 					A red Stage needs a look: Enroll failed, the install window ended, the
-					install failed, the Box is offline, or its last Run failed. The Site's
-					page says what to do.
+					install failed, the Box is offline, or its last apply failed. The
+					Site's page says what to do.
 				</p>
 			</Section>
 
@@ -368,7 +368,7 @@ function PartsDiagram() {
 				VPN: status every
 			</text>
 			<text x="478" y="160" textAnchor="end" className={note}>
-				10 min, Run now
+				10 min, apply config now
 			</text>
 
 			{/* clients reach the Box through its tunnel */}

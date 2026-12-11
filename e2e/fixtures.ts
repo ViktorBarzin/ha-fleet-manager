@@ -53,6 +53,8 @@ export interface SeedSite {
 	result?: "ok" | "failed" | "unknown";
 	/** The Box's own domain and prefix; unset follows the default, fleet-<slug>.example.com. */
 	own?: { domain: string; host_prefix: string };
+	/** What the last status poll could not read, shown in red under the slug. */
+	error?: string;
 }
 
 /** A Site's status row, as the worker writes it after a poll. */
@@ -61,6 +63,7 @@ export async function seedSite({
 	online = true,
 	result = "ok",
 	own,
+	error,
 }: SeedSite): Promise<void> {
 	const domain = own ?? { domain: "example.com", host_prefix: "fleet-" };
 	await call("/site", {
@@ -80,7 +83,7 @@ export async function seedSite({
 				release: "4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d",
 				ha_version: "2026.12.1",
 			},
-			error: null,
+			error: error ?? null,
 		},
 	});
 }

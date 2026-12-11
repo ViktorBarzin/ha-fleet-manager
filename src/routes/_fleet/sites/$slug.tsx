@@ -19,6 +19,7 @@ import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { canMoveBox, hostname } from "#/lib/domains";
 import {
+	APPLY_HINT,
 	type DomainChoice,
 	enrollInput,
 	kindLabel,
@@ -74,7 +75,7 @@ function SitePage() {
 			return what;
 		},
 		onSuccess: (what) =>
-			setQueued(what === "run" ? "Run queued." : "Rotation queued."),
+			setQueued(what === "run" ? "Apply queued." : "Rotation queued."),
 	});
 
 	if (page.isPending)
@@ -143,7 +144,7 @@ function SitePage() {
 								last seen <When iso={status.last_seen} />
 							</span>
 						</dd>
-						<dt className="text-muted-foreground">Last Run</dt>
+						<dt className="text-muted-foreground">Last apply</dt>
 						<dd>
 							<RunResult run={status.run} />
 						</dd>
@@ -169,8 +170,9 @@ function SitePage() {
 					<Button
 						onClick={() => action.mutate("run")}
 						disabled={action.isPending}
+						title={APPLY_HINT}
 					>
-						Run now
+						Apply config now
 					</Button>
 					<Button
 						variant="outline"
@@ -180,6 +182,7 @@ function SitePage() {
 						Rotate tunnel
 					</Button>
 				</div>
+				<p className="text-xs text-muted-foreground">{APPLY_HINT}</p>
 				{queued ? (
 					<output className="text-sm text-muted-foreground">{queued}</output>
 				) : null}

@@ -1,12 +1,18 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
+import type { MouseEvent } from "react";
 
 import { app } from "#/app.config";
 import { ErrorNote, Online, RunResult, When } from "#/components/fleet";
 import { StageCell } from "#/components/stages";
 import { Button } from "#/components/ui/button";
-import { type PlanView, type SiteStatus, shortRelease } from "#/lib/fleet";
+import {
+	APPLY_HINT,
+	type PlanView,
+	type SiteStatus,
+	shortRelease,
+} from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import { type Stage, type StageState, siteStage } from "#/lib/stages";
 import { getFleet, runNow } from "#/server/fleet.functions";
@@ -92,7 +98,19 @@ function Summary({ rows }: { rows: Row[] }) {
 	);
 }
 
+/**
+ * A click anywhere in a row opens the Box, except on the row's own links and
+ * buttons, and except when it ends a text selection (copying an error).
+ */
+function opensRow(event: MouseEvent<HTMLTableRowElement>): boolean {
+	if (!(event.target instanceof Element)) return false;
+	if (event.target.closest("a, button, input, select, textarea, label"))
+		return false;
+	return !window.getSelection()?.toString();
+}
+
 function FleetPage() {
+	const navigate = useNavigate();
 	const fleet = useQuery({
 		queryKey: fleetKeys.sites,
 		queryFn: () => getFleet(),
@@ -120,14 +138,16 @@ function FleetPage() {
 								, last polled <When iso={polled} />
 							</>
 						) : null}
-						.
+						. Boxes apply the latest configuration on their own every 30
+						minutes.
 					</p>
 				</div>
 				<Button
 					onClick={() => run.mutate(null)}
 					disabled={run.isPending || !fleet.data?.sites.length}
+					title={APPLY_HINT}
 				>
-					Run all
+					Apply config to all
 				</Button>
 			</div>
 			{run.isSuccess ? (
@@ -173,7 +193,7 @@ function FleetPage() {
 									<th className="px-3 py-2 font-medium">Service tag</th>
 									<th className="px-3 py-2 font-medium">Domain</th>
 									<th className="px-3 py-2 font-medium">VPN</th>
-									<th className="px-3 py-2 font-medium">Last Run</th>
+									<th className="px-3 py-2 font-medium">Last apply</th>
 									<th className="px-3 py-2 font-medium">Release, HA</th>
 									<th className="px-3 py-2" />
 								</tr>
@@ -182,8 +202,15 @@ function FleetPage() {
 								{rows.map((row) => (
 									<tr
 										key={row.slug}
-										className="border-t align-top"
+										className="cursor-pointer border-t align-top hover:bg-muted/50"
 										data-testid="site"
+										onClick={(event) => {
+											if (opensRow(event))
+												navigate({
+													to: "/sites/$slug",
+													params: { slug: row.slug },
+												});
+										}}
 									>
 										<td className="px-3 py-2 font-medium">
 											<Link
@@ -222,8 +249,9 @@ function FleetPage() {
 													variant="outline"
 													onClick={() => run.mutate(row.slug)}
 													disabled={run.isPending}
+													title={APPLY_HINT}
 												>
-													Run now
+													Apply config now
 												</Button>
 											) : null}
 										</td>
@@ -238,7 +266,7 @@ function FleetPage() {
 	);
 }
 
-/** Domain, VPN, last Run, Release and HA version of a Site in the fleet. */
+/** Domain, VPN, last apply, Release and HA version of a Site in the fleet. */
 function StatusCells({ status }: { status: SiteStatus }) {
 	return (
 		<>

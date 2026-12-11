@@ -7,7 +7,7 @@ test.beforeEach(async () => {
 	await call("/reset");
 });
 
-test("a Run all asked in one tab shows in another tab's History within 2 s, without a reload", async ({
+test("an Apply config to all asked in one tab shows in another tab's History within 2 s, without a reload", async ({
 	browser,
 }) => {
 	await addUser("twotabs@example.com", [app.adminsGroup]);
@@ -23,7 +23,7 @@ test("a Run all asked in one tab shows in another tab's History within 2 s, with
 		reloaded = true;
 	});
 
-	await a.getByRole("button", { name: "Run all" }).click();
+	await a.getByRole("button", { name: "Apply config to all" }).click();
 	await expect(b.getByTestId("request")).toContainText("every Site", {
 		timeout: 2_000,
 	});

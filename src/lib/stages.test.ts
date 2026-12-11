@@ -176,7 +176,7 @@ describe("siteStage", () => {
 		]);
 	});
 
-	test("a configured Box is live once it is online with a good Run", () => {
+	test("a configured Box is live once it is online with a good apply", () => {
 		const ready = entry({
 			state: "ready",
 			claimed_at: "2026-12-09T11:30:00Z",
@@ -200,7 +200,7 @@ describe("siteStage", () => {
 		expect(live.steps.every((step) => step.done)).toBe(true);
 	});
 
-	test("a live Box that goes offline or fails a Run is a problem", () => {
+	test("a live Box that goes offline or fails an apply is a problem", () => {
 		const offline = stage({ status: status({ online: false }) });
 		expect([offline.state, offline.title, offline.since]).toEqual([
 			"problem",
@@ -212,7 +212,7 @@ describe("siteStage", () => {
 		});
 		expect([failed.state, failed.title]).toEqual([
 			"problem",
-			"The last Run failed",
+			"The last apply failed",
 		]);
 	});
 

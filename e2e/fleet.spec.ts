@@ -114,6 +114,50 @@ test("Enroll shows the form with an error when the profile list cannot be loaded
 	expect(errors).toEqual([]);
 });
 
+test("a click anywhere in a Fleet row opens its Box, but not a click on the row's button", async ({
+	browser,
+}) => {
+	await seedSite({ slug: "site-1", error: "ssh: connect timed out" });
+	await seedSite({ slug: "site-2" });
+	const page = await signedInPage(browser, who);
+	const errors = collectErrors(page);
+	const rows = page.getByTestId("site");
+	await expect(rows).toHaveCount(2);
+	// The slug stays a real link, for the keyboard and a middle-click.
+	await expect(
+		rows.first().getByRole("link", { name: "site-1" }),
+	).toHaveAttribute("href", "/sites/site-1");
+
+	const apply = rows.first().getByRole("button", { name: "Apply config now" });
+	await expect(apply).toHaveAttribute(
+		"title",
+		"Applies the latest configuration now. Boxes also do this on their own every 30 minutes.",
+	);
+	await apply.click();
+	await expect(page.getByTestId("queued")).toBeVisible();
+	await expect(page).toHaveURL(/\/$/);
+	expect((await storedRequests()).map((r) => [r.kind, r.slug])).toEqual([
+		["run", "site-1"],
+	]);
+	await rows.nth(1).hover();
+	await shot(page, "fleet-row");
+
+	await page.getByText("ssh: connect timed out").click();
+	await expect(page).toHaveURL(/\/sites\/site-1$/);
+	await expect(page.getByTestId("site-slug")).toHaveText("site-1");
+
+	await page.goBack();
+	await expect(rows).toHaveCount(2);
+	// The Stage cell, which holds no link.
+	await rows.nth(1).getByRole("cell").nth(1).click();
+	await expect(page).toHaveURL(/\/sites\/site-2$/);
+	await expect(page.getByTestId("site-slug")).toHaveText("site-2");
+
+	await page.goto("/history");
+	await expect(page.getByTestId("request")).toContainText("Apply config");
+	expect(errors).toEqual([]);
+});
+
 test("Remove waits for the slug to be typed", async ({ browser }) => {
 	await seedSite({ slug: "site-1", online: false });
 	const page = await signedInPage(browser, who, "/sites/site-1");

@@ -246,7 +246,7 @@ export function requestColumns(request: FleetRequest): {
 	}
 }
 
-/** The last Run on a Box, from `fleet-ops status`. */
+/** The last Run (in the UI, the last apply) on a Box, from `fleet-ops status`. */
 export const runStatus = z.object({
 	result: z.enum(["ok", "failed", "unknown"]),
 	rc: z.number().int().nullable(),
@@ -318,11 +318,18 @@ export function shortRelease(release: string | null | undefined): string {
 	return release ? release.slice(0, 7) : "";
 }
 
+/**
+ * What a run Request does, for the buttons that queue one. The UI calls a
+ * Run "apply config", since "Run" alone did not say what it does.
+ */
+export const APPLY_HINT =
+	"Applies the latest configuration now. Boxes also do this on their own every 30 minutes.";
+
 /** Labels for the History page. */
 export const KIND_LABELS: Record<RequestKind, string> = {
 	enroll: "Enroll",
 	remove: "Remove",
-	run: "Run",
+	run: "Apply config",
 	rotate: "Rotate tunnel",
 	"default-domain": "Set fleet default",
 	"site-domain": "Set Box domain",

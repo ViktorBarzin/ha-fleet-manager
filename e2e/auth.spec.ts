@@ -44,7 +44,7 @@ test("a Fleet admin sees the Fleet and queues a Run", async ({ browser }) => {
 	await expect(rows.first()).toContainText("4f1c2d3");
 	await expect(rows.nth(1)).toContainText("offline");
 	await expect(rows.nth(1)).toContainText("failed");
-	await rows.nth(1).getByRole("button", { name: "Run now" }).click();
+	await rows.nth(1).getByRole("button", { name: "Apply config now" }).click();
 	await expect(page.getByTestId("queued")).toBeVisible();
 	expect(await storedRequests()).toEqual([
 		{
@@ -102,7 +102,7 @@ test("a Fleet admin removed from the group cannot queue anything from an open pa
 		username: "leaving@example.com",
 		groups: [app.usersGroup],
 	});
-	await page.getByRole("button", { name: "Run all" }).click();
+	await page.getByRole("button", { name: "Apply config to all" }).click();
 	await expect(page.getByRole("alert")).toContainText("admins only");
 	expect(await storedRequests()).toEqual([]);
 });
