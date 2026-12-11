@@ -1,5 +1,76 @@
 # ha-fleet
 
+## The HA fleet project
+
+The HA fleet is Home Assistant boxes (Dell Wyse 5070) at client sites,
+managed from the homelab. A box installs itself once from a USB stick, then
+pulls a signed Ansible playbook every 30 minutes. Clients reach each box at its
+own hostname through a Cloudflare Tunnel; admins reach it over the tailnet.
+
+This repo is the fleet manager and the home of the project: a thread on any
+part of the fleet starts here. The as-built architecture is infra
+`docs/architecture/ha-fleet.md`. Read it before you change a part; it is the
+single source for how the parts work.
+
+### Parts and how each reaches production
+
+| part | where | to production |
+|---|---|---|
+| fleet manager web app | this repo, https://ha-fleet.viktorbarzin.me | push to `master`: GitHub Actions builds, Woodpecker deploys |
+| fleet manager worker | this repo (`src/worker`, `Dockerfile.worker`) | the same push builds `ha-fleet-manager-worker:<app sha8>-<infra sha8>`; set `local.worker_image_tag` in infra `stacks/ha-fleet-manager/worker.tf` to it and `homelab tf apply ha-fleet-manager` from the infra main checkout |
+| `homelab fleet` CLI | infra `cli/fleet*.go`, `cli/cmd_fleet.go` | merge to infra master. The worker runs the CLI from its own image, so a CLI change reaches it only through a new worker build and the tag bump above |
+| boot server | `~/code/fleet-boot`, Forgejo `viktor/fleet-boot` (private), https://fleet-boot.viktorbarzin.me | push to `master`: Cloud builds and deploys it |
+| fleet playbook | Forgejo `ha-fleet/fleet` (public): `site.yml`, roles, profiles, USB image, install template, `GLOSSARY.md` | a commit on `main` signed with the fleet release key (its README); boxes apply it within 30 minutes and skip an unsigned one |
+| site config | Forgejo `ha-fleet/site-<slug>` (private, one per site) | made by `stacks/ha-fleet`; the site's box pulls it |
+| site tunnels, repos, logins | infra `stacks/ha-fleet` | only through `homelab fleet` (an admin at the devvm, or the worker): it writes the site list and applies the stack |
+| fleet Cloudflare token | infra `stacks/cloudflared/ha-fleet-token.tf` | `homelab tf apply cloudflared` from an admin checkout; CI cannot write the fleet's Vault paths |
+| Vault roles | infra `stacks/vault/ha_fleet.tf` | infra master, applied by CI or `homelab tf apply vault` |
+| test box | infra `stacks/ha-fleet-sim`, Proxmox VM 310 | `homelab tf apply ha-fleet-sim` |
+
+Infra changes follow infra's AGENTS.md: commit to master the same session as
+any apply.
+
+### Domains
+
+A box's hostname is `<host_prefix><slug>.<domain>`. A box follows the fleet
+default domain unless its site entry has an own domain. The Connections page
+queues `homelab fleet domain default` and `homelab fleet domain set`, which
+move every box the change applies to. One fleet Cloudflare token reaches
+every zone, including a client's zone in the client's own account. Details:
+infra doc, "Domains".
+
+### Testing
+
+Prove a change to the playbook, the boot server, the install or the CLI on
+the simulated box before a real one: infra doc, "Testing with a simulated
+box".
+
+### Secrets
+
+Secrets live in Vault: `secret/ha-fleet/` (fleet-wide keys start with `_`,
+plus one entry per site slug), `secret/ha-fleet-login/<slug>`,
+`secret/ha-fleet-manager` and `secret/ha-fleet-sim`. The infra doc's "Vault"
+table says what each path holds and which role reads it.
+
+### Rules
+
+- This repo, `ha-fleet/fleet` and infra are public. Client facts (names,
+  domains, addresses, service tags, credentials) go only to
+  `homelab memory`, Vault and the private `ha-fleet/site-<slug>` repos.
+- Words follow the fleet glossary, `GLOSSARY.md` in `ha-fleet/fleet`. It is
+  separate from infra's, where a Site is Sofia or London.
+- The install template has two copies: `install/user-data.tmpl` in
+  `ha-fleet/fleet` and `templates/user-data.tmpl` in fleet-boot. Change both
+  together.
+- Decisions and their reasons are in memory:
+  `homelab memory recall "ha-fleet"`. Plans are infra
+  `docs/plans/2026-12-11-ha-fleet-*.md`; the design is
+  https://pages.viktorbarzin.me/shared/2026-12-08-ha-fleet/.
+
+The rest of this file is about the fleet manager app in this repo.
+
+## The fleet manager app
+
 > [!WARNING]
 > TanStack Start is NOT Next.js. There is no `getServerSideProps`, no
 > `"use server"` / `"use client"` directive, no App Router (`app/page.tsx`,
