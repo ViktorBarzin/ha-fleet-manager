@@ -1,5 +1,6 @@
 /**
- * Show logins: a Site's HA admin login and Installer login, from Vault
+ * Show logins: a Site's HA admin login, Installer login and the Box's
+ * console login (the `fleet` user at a keyboard on the Box), from Vault
  * `secret/ha-fleet-login/<slug>` (contract 2), each with its TOTP code of
  * this moment. Every reveal is written to `reveals`. The caller checks that
  * the Fleet admin signed in within the last 10 minutes.
@@ -19,6 +20,9 @@ const loginSecret = z.object({
 	installer_username: z.string().min(1),
 	installer_password: z.string().min(1),
 	installer_totp: z.string().min(1),
+	// Absent on a Site whose secret predates the console login.
+	console_username: z.string().min(1).optional(),
+	console_password: z.string().min(1).optional(),
 	hostname: z.string(),
 });
 
@@ -32,10 +36,17 @@ export interface Login {
 	secondsLeft: number;
 }
 
+/** The Box's own operating system login: at the console only, no TOTP. */
+export interface ConsoleLogin {
+	username: string;
+	password: string;
+}
+
 export interface SiteLogins {
 	slug: string;
 	hostname: string;
 	logins: Login[];
+	console: ConsoleLogin | null;
 }
 
 export async function revealLogins(
@@ -68,6 +79,13 @@ export async function revealLogins(
 				...totp(secret.installer_totp, nowMs),
 			},
 		],
+		console:
+			secret.console_username && secret.console_password
+				? {
+						username: secret.console_username,
+						password: secret.console_password,
+					}
+				: null,
 	};
 	await db.insert(reveals).values({ who, slug });
 	return shown;

@@ -43,6 +43,8 @@ const E2E_LOGINS = {
 	installer_username: "installer-site-1",
 	installer_password: "e2e-installer-password",
 	installer_totp: "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U",
+	console_username: "fleet",
+	console_password: "e2e-console-password",
 	hostname: "fleet-site-1.example.com",
 };
 const vault = Bun.serve({

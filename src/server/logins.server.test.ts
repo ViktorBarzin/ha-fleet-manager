@@ -27,8 +27,12 @@ const SECRET = {
 	installer_username: "installer-site-1",
 	installer_password: "installer-pass",
 	installer_totp: INSTALLER_TOTP,
+	console_username: "fleet",
+	console_password: "console-pass",
 	hostname: "fleet-site-1.example.com",
 };
+/** A Site whose secret predates the console login. */
+const { console_username: _u, console_password: _p, ...OLD_SECRET } = SECRET;
 
 let vault: ReturnType<typeof Bun.serve>;
 let logins = 0;
@@ -55,6 +59,8 @@ beforeAll(async () => {
 				return new Response("{}", { status: 403 });
 			if (url.pathname === "/v1/secret/data/ha-fleet-login/site-1")
 				return Response.json({ data: { data: SECRET } });
+			if (url.pathname === "/v1/secret/data/ha-fleet-login/old-site")
+				return Response.json({ data: { data: OLD_SECRET } });
 			if (url.pathname === "/v1/secret/data/ha-fleet-login/broken")
 				return Response.json({ data: { data: { hostname: "x" } } });
 			return new Response("{}", { status: 404 });
@@ -109,9 +115,19 @@ describe.skipIf(!adminUrl)("revealLogins", () => {
 					...totp(INSTALLER_TOTP, now),
 				},
 			],
+			console: { username: "fleet", password: "console-pass" },
 		});
 		const rows = await t.db.select().from(reveals);
 		expect(rows.map((r) => [r.who, r.slug])).toEqual([["viktor", "site-1"]]);
+	});
+
+	test("a Site made before the console login shows the other logins and no console", async () => {
+		const shown = await revealLogins(t.db, reader(), "viktor", "old-site", now);
+		expect(shown?.logins.map((l) => l.label)).toEqual([
+			"HA admin",
+			"Installer",
+		]);
+		expect(shown?.console).toBeNull();
 	});
 
 	test("logs in to Vault once and reuses the token", async () => {

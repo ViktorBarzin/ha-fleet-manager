@@ -174,7 +174,7 @@ test("Remove waits for the slug to be typed", async ({ browser }) => {
 	]);
 });
 
-test("Show logins needs a fresh sign-in, shows both logins with codes and is recorded", async ({
+test("Show logins needs a fresh sign-in, shows the logins with codes and is recorded", async ({
 	browser,
 }) => {
 	await seedSite({ slug: "site-1" });
@@ -193,6 +193,9 @@ test("Show logins needs a fresh sign-in, shows both logins with codes and is rec
 	await expect(logins).toContainText("e2e-admin-password");
 	await expect(logins).toContainText("installer-site-1");
 	await expect(logins).toContainText(/Code \d{6}/);
+	const consoleLogin = page.getByTestId("console-login");
+	await expect(consoleLogin).toContainText("fleet");
+	await expect(consoleLogin).toContainText("e2e-console-password");
 	expect(await call("/reveals")).toEqual({
 		reveals: [{ who, slug: "site-1" }],
 	});

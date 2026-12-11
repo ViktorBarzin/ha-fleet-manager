@@ -359,8 +359,9 @@ function Logins({ slug }: { slug: string }) {
 			}
 		>
 			<p className="text-sm text-muted-foreground">
-				The Site's HA admin login and its Installer login. Showing them needs a
-				sign-in within the last 10 minutes, and each time is recorded.
+				The Site's HA admin login, its Installer login and the Box's console
+				login. Showing them needs a sign-in within the last 10 minutes, and each
+				time is recorded.
 			</p>
 			<ErrorNote error={reveal.error} />
 			{answer?.kind === "sign-in-again" ? (
@@ -403,6 +404,26 @@ function Logins({ slug }: { slug: string }) {
 							</span>
 						</div>
 					))}
+					{answer.console ? (
+						<div
+							className="flex flex-col gap-1 rounded-md border p-3 text-sm"
+							data-testid="console-login"
+						>
+							<span className="font-medium">Console</span>
+							<span>
+								<span className="text-muted-foreground">User </span>
+								<code>{answer.console.username}</code>
+							</span>
+							<span>
+								<span className="text-muted-foreground">Password </span>
+								<code className="break-all">{answer.console.password}</code>
+							</span>
+							<span className="text-xs text-muted-foreground">
+								The Box's own login, with a keyboard and screen on the Box. SSH
+								does not take it.
+							</span>
+						</div>
+					) : null}
 					<p className="text-xs text-muted-foreground sm:col-span-2">
 						Home Assistant at https://{answer.hostname}
 					</p>
