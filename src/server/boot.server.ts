@@ -14,7 +14,8 @@ const eventsBody = z.object({
 		z.object({
 			id: z.number(),
 			kind: z.string().max(64),
-			detail: z.string().max(2000).nullable(),
+			// A failure carries up to 8000 characters of the Box's log.
+			detail: z.string().max(16000).nullable(),
 			at: z.string().max(40),
 		}),
 	),

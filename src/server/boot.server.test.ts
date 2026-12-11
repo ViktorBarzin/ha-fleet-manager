@@ -79,6 +79,17 @@ beforeAll(() => {
 						},
 					],
 				});
+			if (pathname === "/api/admin/entries/LONG1/events")
+				return Response.json({
+					events: [
+						{
+							id: 4,
+							kind: "failed",
+							detail: `ansible-pull exited 2\n${"x".repeat(7990)}`,
+							at: "2026-12-09T10:00:00.000Z",
+						},
+					],
+				});
 			if (pathname === "/api/admin/entries/DOWN1/events")
 				return new Response("no", { status: 502 });
 			return Response.json({ events: [] });
@@ -100,6 +111,11 @@ test("reads a Box's enrollment events with the read token", async () => {
 		],
 	});
 	expect(auth.at(-1)).toBe("Bearer read-token");
+});
+
+test("keeps a failure's whole log", async () => {
+	const result = await enrollmentEvents(settings(), "LONG1");
+	expect(result.ok && result.events[0]?.detail?.length).toBe(8012);
 });
 
 test("says why when it cannot", async () => {

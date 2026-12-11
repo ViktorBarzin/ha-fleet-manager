@@ -158,9 +158,27 @@ describe("siteStage", () => {
 		]);
 	});
 
-	test("a failed install is a problem with the Box's reason", () => {
+	test("a failed configuration is a problem with the Box's cause and log", () => {
 		const s = stage({
 			entry: entry({ state: "failed", last_seen_at: "2026-12-09T11:40:00Z" }),
+			events: [
+				{
+					kind: "failed",
+					at: "2026-12-09T11:45:00Z",
+					detail:
+						"ansible-pull exited 2 in TASK [base : Install the box's packages]\nfatal: [localhost]: FAILED! => {}\nPLAY RECAP",
+				},
+			],
+		});
+		expect([s.step, s.state, s.title, s.detail, s.log]).toEqual([
+			"configured",
+			"problem",
+			"The configuration failed",
+			"ansible-pull exited 2 in TASK [base : Install the box's packages]",
+			"fatal: [localhost]: FAILED! => {}\nPLAY RECAP",
+		]);
+		const short = stage({
+			entry: entry({ state: "failed" }),
 			events: [
 				{
 					kind: "failed",
@@ -169,11 +187,44 @@ describe("siteStage", () => {
 				},
 			],
 		});
-		expect([s.state, s.title, s.detail]).toEqual([
+		expect([short.detail, short.log]).toEqual(["ansible-pull exited 2", null]);
+	});
+
+	test("a failed install is a problem under Installed, until the installer boots again", () => {
+		const failed = stage({
+			entry: entry({ last_seen_at: "2026-12-09T11:00:00Z" }),
+			events: [
+				{
+					kind: "install-failed",
+					at: "2026-12-09T11:20:00Z",
+					detail: "autoinstall failed\n--- installer output\nE: apt failed",
+				},
+				{ kind: "installer-served", at: "2026-12-09T11:00:00Z", detail: null },
+				{ kind: "allowed", at: "2026-12-09T10:00:00Z", detail: null },
+			],
+		});
+		expect([
+			failed.step,
+			failed.state,
+			failed.title,
+			failed.detail,
+			failed.log,
+		]).toEqual([
+			"installed",
 			"problem",
 			"The install failed",
-			"ansible-pull exited 2",
+			"autoinstall failed",
+			"--- installer output\nE: apt failed",
 		]);
+		const again = stage({
+			entry: entry({ last_seen_at: "2026-12-09T11:30:00Z" }),
+			events: [
+				{ kind: "installer-served", at: "2026-12-09T11:30:00Z", detail: null },
+				{ kind: "install-failed", at: "2026-12-09T11:20:00Z", detail: "x" },
+				{ kind: "installer-served", at: "2026-12-09T11:00:00Z", detail: null },
+			],
+		});
+		expect([again.state, again.title]).toEqual(["working", "Installing"]);
 	});
 
 	test("a configured Box is live once it is online with a good apply", () => {

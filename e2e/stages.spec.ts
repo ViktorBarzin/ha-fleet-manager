@@ -166,3 +166,165 @@ test("deleting a plan goes back to the Fleet, and the Site is gone", async ({
 	await expect(page.getByTestId("no-site")).toBeVisible();
 	expect(errors).toEqual([]);
 });
+
+/** Enroll a Site from the form, then open its page. */
+async function enrolledSitePage(
+	browser: Parameters<typeof signedInPage>[0],
+	slug: string,
+	tag: string,
+) {
+	const page = await signedInPage(browser, who, "/enroll");
+	await page.getByLabel("Site").fill(slug);
+	await page.getByLabel("Service tag").fill(tag);
+	await page.getByRole("button", { name: "Enroll" }).click();
+	await expect(page.getByTestId("enroll-queued")).toBeVisible();
+	await page.goto(`/sites/${slug}`);
+	return page;
+}
+
+const ev = (id: number, kind: string, minutes: number, detail?: string) => ({
+	id,
+	kind,
+	detail: detail ?? null,
+	at: minutesAgo(minutes),
+});
+
+test("an installing Box shows a progress bar from its own reports", async ({
+	browser,
+}) => {
+	await call("/boot", {
+		entries: [entry("INST001", "site-3", { last_seen_at: minutesAgo(9) })],
+		events: {
+			INST001: [
+				ev(6, "install-stage", 2, "installing-system"),
+				ev(5, "install-stage", 4, "preparing"),
+				ev(4, "installer-started", 5),
+				ev(3, "installer-served", 9),
+				ev(2, "allowed", 40),
+			],
+		},
+	});
+	const page = await enrolledSitePage(browser, "site-3", "INST001");
+	const errors = collectErrors(page);
+	await expect(page.getByTestId("install-label")).toHaveText(
+		"Installing Ubuntu",
+	);
+	const bar = page.getByRole("progressbar", { name: "Install progress" });
+	const percent = Number(await bar.getAttribute("aria-valuenow"));
+	expect(percent).toBeGreaterThan(20);
+	expect(percent).toBeLessThan(50);
+	await expect(page.getByTestId("install-left")).toContainText(
+		/^\d+%, about \d+ minutes left$/,
+	);
+	await expect(page.getByTestId("install-note")).toContainText(
+		"From the Box's own reports",
+	);
+	await expect(page.getByTestId("stage-title")).toHaveText("Installing");
+	await expect(page.getByTestId("timeline-step")).toHaveCount(6);
+	await shot(page, "install-progress-installing");
+	expect(errors).toEqual([]);
+});
+
+test("the installer download has no signal, so its bar is an estimate", async ({
+	browser,
+}) => {
+	await call("/boot", {
+		entries: [entry("DOWN002", "site-4", { last_seen_at: minutesAgo(1) })],
+		events: {
+			DOWN002: [ev(3, "installer-served", 1), ev(2, "allowed", 40)],
+		},
+	});
+	const page = await enrolledSitePage(browser, "site-4", "DOWN002");
+	await expect(page.getByTestId("install-label")).toHaveText(
+		"Downloading the installer",
+	);
+	await expect(page.getByTestId("install-note")).toContainText(
+		"Estimated from time",
+	);
+	await shot(page, "install-progress-download");
+});
+
+test("the first configuration shows the role the Box is on", async ({
+	browser,
+}) => {
+	await call("/boot", {
+		entries: [
+			entry("CONF003", "site-6", {
+				state: "claimed",
+				last_seen_at: minutesAgo(8),
+				claimed_at: minutesAgo(9),
+			}),
+		],
+		events: {
+			CONF003: [
+				ev(9, "configuring", 1, "haos"),
+				ev(8, "configuring", 5, "base"),
+				ev(7, "local-boot", 8, "claimed"),
+				ev(6, "claimed", 9),
+				ev(4, "installer-started", 22),
+				ev(3, "installer-served", 25),
+				ev(2, "allowed", 60),
+			],
+		},
+	});
+	const page = await enrolledSitePage(browser, "site-6", "CONF003");
+	await expect(page.getByTestId("install-label")).toHaveText(
+		"Installing Home Assistant",
+	);
+	const percent = Number(
+		await page.getByRole("progressbar").getAttribute("aria-valuenow"),
+	);
+	expect(percent).toBeGreaterThan(60);
+	await expect(page.getByTestId("stage-title")).toHaveText(
+		"First boot and configuration",
+	);
+	await shot(page, "install-progress-configuring");
+});
+
+test("a failed configuration shows its cause and log under the failed step", async ({
+	browser,
+}) => {
+	const log = [
+		"TASK [base : Install the box's packages] ***",
+		'fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to update apt cache: unknown reason"}',
+		"PLAY RECAP ***",
+		"localhost : ok=3 changed=0 unreachable=0 failed=1",
+	].join("\n");
+	await call("/boot", {
+		entries: [
+			entry("FAIL004", "site-7", {
+				state: "failed",
+				last_seen_at: minutesAgo(10),
+				claimed_at: minutesAgo(12),
+			}),
+		],
+		events: {
+			FAIL004: [
+				ev(
+					8,
+					"failed",
+					3,
+					`ansible-pull exited 2 in TASK [base : Install the box's packages]\n${log}`,
+				),
+				ev(7, "configuring", 8, "base"),
+				ev(6, "claimed", 12),
+				ev(3, "installer-served", 30),
+				ev(2, "allowed", 60),
+			],
+		},
+	});
+	const page = await enrolledSitePage(browser, "site-7", "FAIL004");
+	const errors = collectErrors(page);
+	await expect(page.getByTestId("stage-title")).toHaveText(
+		"The configuration failed",
+	);
+	await expect(page.getByTestId("stage-detail")).toHaveText(
+		"ansible-pull exited 2 in TASK [base : Install the box's packages]",
+	);
+	await expect(page.getByTestId("stage-log")).toContainText(
+		"Failed to update apt cache: unknown reason",
+	);
+	await expect(page.getByTestId("install-bar")).toHaveCount(0);
+	await shot(page, "install-failed-log");
+	expect(errors).toEqual([]);
+});

@@ -62,7 +62,25 @@ export interface Stage {
 	detail: string;
 	/** Since when the Site is in this Stage, when the app knows it. */
 	since: string | null;
+	/** A failure's log from the Box, after its first line (the detail). */
+	log: string | null;
 	steps: Step[];
+}
+
+/** A cause from the Box: its first line, and the rest as the log. */
+function cause(text: string): { detail: string; log: string | null } {
+	const [first = "", ...rest] = text.split("\n");
+	const log = rest.join("\n").trim();
+	return { detail: first.trim(), log: log || null };
+}
+
+/** The install-failed event of the latest boot of the installer, if any. */
+function installFailure(events: BootEvent[] | null): BootEvent | null {
+	for (const e of events ?? []) {
+		if (e.kind === "install-failed") return e;
+		if (e.kind === "installer-served") return null;
+	}
+	return null;
 }
 
 /** The first time `kind` happened: events come newest first. */
@@ -89,12 +107,14 @@ export function siteStage(input: StageInput): Stage {
 			bootedAt !== null ||
 			entry?.last_seen_at != null ||
 			entry?.state === "claimed" ||
-			entry?.state === "ready",
+			entry?.state === "ready" ||
+			entry?.state === "failed",
 		installed:
 			installedBefore ||
 			installedAt !== null ||
 			entry?.state === "claimed" ||
-			entry?.state === "ready",
+			entry?.state === "ready" ||
+			entry?.state === "failed",
 		configured: installedBefore || entry?.state === "ready",
 		live: installedBefore || live,
 	};
@@ -118,7 +138,8 @@ export function siteStage(input: StageInput): Stage {
 		title: string,
 		detail: string,
 		since: string | null,
-	): Stage => ({ step, state, title, detail, since, steps });
+		log: string | null = null,
+	): Stage => ({ step, state, title, detail, since, log, steps });
 
 	if (!done.tag)
 		return of(
@@ -142,14 +163,20 @@ export function siteStage(input: StageInput): Stage {
 			enroll?.at ?? null,
 		);
 	}
-	if (entry?.state === "failed")
+	if (entry?.state === "failed") {
+		const failed = events?.find((e) => e.kind === "failed");
+		const why = cause(
+			failed?.detail ||
+				"The Box reported a failure. Its events have the reason.",
+		);
 		return of(
 			"problem",
-			"The install failed",
-			events?.find((e) => e.kind === "failed")?.detail ??
-				"The Box reported a failure. Its events have the reason.",
-			eventAt(events, "failed") ?? entry.last_seen_at,
+			"The configuration failed",
+			why.detail,
+			failed?.at ?? entry.last_seen_at,
+			why.log,
 		);
+	}
 	if (!done.booted) {
 		if (entry !== null && new Date(entry.expires_at) <= now)
 			return of(
@@ -163,6 +190,19 @@ export function siteStage(input: StageInput): Stage {
 			"Waiting for the Box to boot from the stick",
 			"The Installer sets the BIOS, plugs in the stick, the network cable and power, and turns the Box on.",
 			enrolledAt,
+		);
+	}
+	const installFailed = done.installed ? null : installFailure(events);
+	if (installFailed) {
+		const why = cause(
+			installFailed.detail || "The installer reported a failure.",
+		);
+		return of(
+			"problem",
+			"The install failed",
+			why.detail,
+			installFailed.at,
+			why.log,
 		);
 	}
 	if (!done.installed)

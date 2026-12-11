@@ -14,7 +14,7 @@ import {
 	When,
 } from "#/components/fleet";
 import { ProfileField } from "#/components/profile-field";
-import { Timeline } from "#/components/stages";
+import { InstallBar, Timeline } from "#/components/stages";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { canMoveBox, hostname } from "#/lib/domains";
@@ -28,6 +28,11 @@ import {
 	shortRelease,
 } from "#/lib/fleet";
 import { preselectProfile } from "#/lib/profiles";
+import {
+	type InstallProgress,
+	installInProgress,
+	installProgress,
+} from "#/lib/progress";
 import { fleetKeys } from "#/lib/query-keys";
 import { type Stage, siteStage } from "#/lib/stages";
 import {
@@ -63,8 +68,12 @@ function SitePage() {
 	const events = useQuery({
 		queryKey: fleetKeys.events(slug),
 		queryFn: () => getSiteEvents({ data: { slug } }),
-		// The boot server has no push, so an install in progress moves on a poll.
-		refetchInterval: 30_000,
+		// The boot server has no push, so an install in progress moves on a poll:
+		// every 10 seconds while the Box installs, else every 30.
+		refetchInterval: (query) => {
+			const data = query.state.data;
+			return data?.ok && installInProgress(data.events) ? 10_000 : 30_000;
+		},
 	});
 	const [queued, setQueued] = useState<string | null>(null);
 	const action = useMutation({
@@ -84,8 +93,10 @@ function SitePage() {
 	const { site, plan, enroll, history } = page.data;
 	const status = site?.status;
 	const boot = events.data?.ok ? events.data : null;
+	const now = new Date();
+	const progress = installProgress(boot?.events ?? null, now);
 	const stage = siteStage({
-		now: new Date(),
+		now,
 		plan,
 		enroll,
 		entry: boot?.entry ?? null,
@@ -120,7 +131,7 @@ function SitePage() {
 		return (
 			<main className="flex flex-col gap-4">
 				{header}
-				<Progress stage={stage} />
+				<Progress stage={stage} progress={progress} />
 				<PlanSection plan={plan} />
 				<RequestList history={history} />
 			</main>
@@ -130,7 +141,7 @@ function SitePage() {
 		<main className="flex flex-col gap-4">
 			{header}
 
-			<Progress stage={stage} />
+			<Progress stage={stage} progress={progress} />
 
 			<Section title="Status">
 				{status ? (
@@ -211,7 +222,9 @@ function SitePage() {
 								</span>
 								<span className="font-medium">{event.kind}</span>
 								{event.detail ? (
-									<span className="text-muted-foreground">{event.detail}</span>
+									<span className="text-muted-foreground" title={event.detail}>
+										{event.detail.split("\n", 1)[0]}
+									</span>
 								) : null}
 							</li>
 						))}
@@ -467,7 +480,13 @@ function RequestList({ history }: { history: History }) {
 }
 
 /** The Site's six steps, each with its time, and what happens now. */
-function Progress({ stage }: { stage: Stage }) {
+function Progress({
+	stage,
+	progress,
+}: {
+	stage: Stage;
+	progress: InstallProgress | null;
+}) {
 	return (
 		<Section
 			title="Progress"
@@ -477,6 +496,7 @@ function Progress({ stage }: { stage: Stage }) {
 				</Link>
 			}
 		>
+			{progress ? <InstallBar progress={progress} /> : null}
 			<Timeline stage={stage} />
 		</Section>
 	);

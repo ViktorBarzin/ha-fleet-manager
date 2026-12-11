@@ -1,4 +1,5 @@
 /** A Site's Stage: a badge for the Fleet list, a timeline for its page. Client-safe. */
+import type { InstallProgress } from "#/lib/progress";
 import type { Stage, StageState } from "#/lib/stages";
 import { cn } from "#/lib/utils";
 import { Badge, When } from "./fleet";
@@ -117,9 +118,20 @@ export function Timeline({ stage }: { stage: Stage }) {
 											</span>
 										) : null}
 									</span>
-									<span className="text-sm text-muted-foreground">
+									<span
+										className="text-sm text-muted-foreground"
+										data-testid="stage-detail"
+									>
 										{stage.detail}
 									</span>
+									{stage.log ? (
+										<pre
+											className="max-h-80 max-w-full overflow-auto whitespace-pre-wrap break-all rounded-md border bg-muted/50 p-2 font-mono text-xs"
+											data-testid="stage-log"
+										>
+											{stage.log}
+										</pre>
+									) : null}
 								</div>
 							) : null}
 						</div>
@@ -135,5 +147,51 @@ export function Timeline({ stage }: { stage: Stage }) {
 				</li>
 			) : null}
 		</ol>
+	);
+}
+
+/** The install's progress: the bar, what the Box does now and the time left. */
+export function InstallBar({ progress }: { progress: InstallProgress }) {
+	return (
+		<div className="flex flex-col gap-1.5" data-testid="install-bar">
+			<div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+				<span className="font-medium" data-testid="install-label">
+					{progress.label}
+				</span>
+				<span className="text-muted-foreground" data-testid="install-left">
+					{progress.percent}%, about {progress.minutesLeft}{" "}
+					{progress.minutesLeft === 1 ? "minute" : "minutes"} left
+				</span>
+			</div>
+			<div
+				className="h-2.5 w-full overflow-hidden rounded-full bg-muted"
+				role="progressbar"
+				aria-label="Install progress"
+				aria-valuemin={0}
+				aria-valuemax={100}
+				aria-valuenow={progress.percent}
+			>
+				<div
+					className={cn(
+						"h-full rounded-full transition-[width] duration-700",
+						progress.estimated
+							? "animate-pulse bg-amber-500/60"
+							: "bg-amber-500",
+					)}
+					style={{ width: `${Math.max(progress.percent, 2)}%` }}
+				/>
+			</div>
+			<span
+				className="text-xs text-muted-foreground"
+				data-testid="install-note"
+			>
+				{progress.estimated
+					? "Estimated from time: the Box sends no signal while it downloads the installer."
+					: progress.slow
+						? "This step takes longer than usual."
+						: "From the Box's own reports. Times are estimates."}{" "}
+				Since <When iso={progress.since} />.
+			</span>
+		</div>
 	);
 }
