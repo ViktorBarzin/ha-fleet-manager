@@ -192,7 +192,9 @@ test("Show logins needs a fresh sign-in, shows the logins with codes and is reco
 	await expect(logins).toContainText("fleet-admin");
 	await expect(logins).toContainText("e2e-admin-password");
 	await expect(logins).toContainText("installer-site-1");
-	await expect(logins).toContainText(/Code \d{6}/);
+	// No 2FA for now (fleet ha-bootstrap): the page shows no code or TOTP key.
+	await expect(logins).not.toContainText(/Code \d{6}/);
+	await expect(logins).not.toContainText("TOTP");
 	const consoleLogin = page.getByTestId("console-login");
 	await expect(consoleLogin).toContainText("fleet");
 	await expect(consoleLogin).toContainText("e2e-console-password");

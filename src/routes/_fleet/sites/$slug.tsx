@@ -372,7 +372,7 @@ function Logins({ slug }: { slug: string }) {
 					onClick={() => reveal.mutate()}
 					disabled={reveal.isPending}
 				>
-					{answer?.kind === "done" ? "Refresh codes" : "Show logins"}
+					Show logins
 				</Button>
 			}
 		>
@@ -407,18 +407,6 @@ function Logins({ slug }: { slug: string }) {
 							<span>
 								<span className="text-muted-foreground">Password </span>
 								<code className="break-all">{login.password}</code>
-							</span>
-							<span>
-								<span className="text-muted-foreground">Code </span>
-								<code className="text-base font-semibold">{login.code}</code>
-								<span className="text-muted-foreground">
-									{" "}
-									for {login.secondsLeft} s
-								</span>
-							</span>
-							<span>
-								<span className="text-muted-foreground">TOTP key </span>
-								<code className="break-all text-xs">{login.totpSecret}</code>
 							</span>
 						</div>
 					))}

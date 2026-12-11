@@ -337,7 +337,7 @@ function PartsDiagram() {
 				open https://site.domain
 			</text>
 			<text x="785" y="290" textAnchor="middle" className={note}>
-				HA login with 2FA
+				HA login
 			</text>
 
 			{/* Box asks the boot server what to do, at each boot */}
