@@ -1,13 +1,14 @@
 /**
  * The web app's data. Its one write is a queued Request (contract 5): the
  * worker does the work. Reads come from the worker's caches (site_status,
- * connections, cloudflare_app) and the Request history, which never shows
- * a Request's secrets (SECRET_ARGS).
+ * connections, cloudflare_domains) and the Request history, which never
+ * shows a Request's secrets (SECRET_ARGS).
  */
-import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 
-import { type DomainChoice, domainChoice } from "#/lib/domain-choice";
+import { domainRefusal } from "#/lib/domains";
 import {
+	type CloudflareDomain,
 	type ConnectionView,
 	type EnrollInput,
 	type FleetRequest,
@@ -22,7 +23,7 @@ import {
 } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import {
-	cloudflareApp,
+	cloudflareDomains,
 	connections,
 	plannedSites,
 	requests,
@@ -233,74 +234,67 @@ export async function listConnections(db: Db): Promise<ConnectionView[]> {
 	return rows.map((row) => row.payload);
 }
 
-/**
- * The Fleet admin's domain choice, from their own newest connect Request
- * and whether they queued a Use domain after it (src/lib/domain-choice.ts).
- */
-export async function getDomainChoice(
-	db: Db | Tx,
-	who: string,
-	now = new Date(),
-): Promise<DomainChoice> {
-	const mine = (kind: RequestKind) =>
-		and(eq(requests.kind, kind), eq(requests.requestedBy, who));
-	const [connect] = await db
-		.select({
-			id: requests.id,
-			state: requests.state,
-			output: requests.output,
-			finishedAt: requests.finishedAt,
-		})
-		.from(requests)
-		.where(mine("connect"))
-		.orderBy(desc(requests.id))
-		.limit(1);
-	if (!connect) return domainChoice(null, false, now);
-	const [used] = await db
-		.select({ id: requests.id })
-		.from(requests)
-		.where(and(mine("use-domain"), gt(requests.id, connect.id)))
-		.limit(1);
-	return domainChoice(
-		{ ...connect, state: connect.state as RequestState },
-		used !== undefined,
-		now,
-	);
+export interface DomainList {
+	/** Sorted by domain. */
+	domains: CloudflareDomain[];
+	/** When the worker last stored the list; null before its first refresh. */
+	refreshedAt: string | null;
 }
 
-/** Queue Use domain for a domain the admin's waiting sign-in sees; once per sign-in. */
+/** The domains the fleet's Cloudflare login sees, as the worker last stored them. */
+export async function listDomains(db: Db | Tx): Promise<DomainList> {
+	const rows = await db
+		.select()
+		.from(cloudflareDomains)
+		.orderBy(asc(cloudflareDomains.domain));
+	const newest = rows.reduce<Date | null>(
+		(at, row) => (at === null || row.refreshedAt > at ? row.refreshedAt : at),
+		null,
+	);
+	return {
+		domains: rows.map((row) => ({
+			domain: row.domain,
+			status: row.status,
+			account_id: row.accountId,
+			zone_id: row.zoneId,
+		})),
+		refreshedAt: newest?.toISOString() ?? null,
+	};
+}
+
+/**
+ * Queue Use domain for an active domain the fleet's Cloudflare login sees.
+ * One switch at a time: while a use-domain is queued or running, another is
+ * refused, so a double click queues one.
+ */
 export async function enqueueUseDomain(
 	db: Db,
 	who: string,
 	input: UseDomainInput,
 	source: string | null = null,
-	now = new Date(),
 ): Promise<number> {
 	return db.transaction(async (tx) => {
-		// One admin's Use domain at a time, so a double click queues one.
-		await tx.execute(
-			sql`select pg_advisory_xact_lock(hashtext(${`use-domain:${who}`}))`,
-		);
-		const choice = await getDomainChoice(tx, who, now);
-		if (choice.state !== "ready")
+		await tx.execute(sql`select pg_advisory_xact_lock(hashtext('use-domain'))`);
+		const refused = domainRefusal(input, (await listDomains(tx)).domains);
+		if (refused !== null) throw new Error(refused);
+		const [waiting] = await tx
+			.select({ id: requests.id })
+			.from(requests)
+			.where(
+				and(
+					eq(requests.kind, "use-domain"),
+					inArray(requests.state, ["queued", "running"]),
+				),
+			)
+			.limit(1);
+		if (waiting)
 			throw new Error(
-				"No sign-in is waiting. Sign in with Cloudflare again (Change domain).",
+				"A domain switch is already queued. Follow it in History.",
 			);
-		if (!choice.domains.includes(input.domain))
-			throw new Error(`${input.domain} is not a domain this sign-in sees`);
 		const id = await insertRequest(tx, who, { kind: "use-domain", ...input });
 		await publish(tx, [fleetKeys.requests], source);
 		return id;
 	});
-}
-
-/** The saved Cloudflare OAuth app's client ID, or null when none is saved. */
-export async function getCloudflareClientId(db: Db): Promise<string | null> {
-	const [row] = await db
-		.select({ clientId: cloudflareApp.clientId })
-		.from(cloudflareApp)
-		.where(eq(cloudflareApp.id, 1));
-	return row?.clientId ?? null;
 }
 
 const SECRET_NAMES: ReadonlySet<string> = new Set(SECRET_ARGS);

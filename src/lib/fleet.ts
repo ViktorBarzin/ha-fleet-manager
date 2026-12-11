@@ -17,24 +17,16 @@ export const DOMAIN_RE =
 /** Put in front of the slug in a site hostname; may be empty, never a dot. */
 export const HOST_PREFIX_RE = /^[a-z0-9-]{0,30}$/;
 /** The host prefix of Use domain: as above, and it starts with a letter or digit. */
-export const CONNECT_HOST_PREFIX_RE = /^([a-z0-9][a-z0-9-]{0,29})?$/;
-/** A Cloudflare OAuth client ID. */
-export const CLIENT_ID_RE = /^[A-Za-z0-9._-]{1,200}$/;
-/** An OAuth authorization code: printable ASCII, no space. */
-export const OAUTH_CODE_RE = /^[\x21-\x7e]{1,2048}$/;
-/** A PKCE code verifier (RFC 7636, section 4.1). */
-export const CODE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
-/** This app's own return address for Cloudflare, `https://<host>/connections/callback`. */
-export const REDIRECT_URI_RE =
-	/^https?:\/\/[a-z0-9.:[\]-]+\/connections\/callback$/;
+export const USE_DOMAIN_HOST_PREFIX_RE = /^([a-z0-9][a-z0-9-]{0,29})?$/;
 /** Cloudflare account and zone IDs. */
 export const CLOUDFLARE_ID_RE = /^[a-f0-9]{32}$/;
 export const API_TOKEN_RE = /^[A-Za-z0-9_-]{20,200}$/;
 export const RELEASE_RE = /^[a-f0-9]{40}$/;
 
 /**
- * Every kind the History may show. `save-cloudflare-app` no longer runs
- * (infra sets the fleet's Cloudflare app): old rows keep their label, and
+ * Every kind the History may show. `save-cloudflare-app` and `connect` no
+ * longer run (infra set the fleet's Cloudflare app; the fleet's own
+ * Cloudflare token now lists the domains): old rows keep their label, and
  * parseRequest refuses them.
  */
 export const REQUEST_KINDS = [
@@ -110,29 +102,20 @@ export const saveConnectionInput = z.object({
 });
 export type SaveConnectionInput = z.infer<typeof saveConnectionInput>;
 
-/**
- * What `connect` gets once Cloudflare sent the Fleet admin back with a code.
- * The CLI swaps it, keeps the sign-in for 10 minutes and lists its domains.
- */
-export interface ConnectInput {
-	code: string;
-	code_verifier: string;
-	redirect_uri: string;
-}
-
-/** Use domain: reach the Boxes at `<host_prefix><site>.<domain>`, from the waiting sign-in. */
+/** Use domain: reach the Boxes at `<host_prefix><site>.<domain>`, a domain the fleet's Cloudflare login sees. */
 export const useDomainInput = z.object({
 	domain,
 	host_prefix: z
 		.string()
-		.regex(CONNECT_HOST_PREFIX_RE, "letters, digits and dashes, no dot"),
+		.regex(USE_DOMAIN_HOST_PREFIX_RE, "letters, digits and dashes, no dot"),
 });
 export type UseDomainInput = z.infer<typeof useDomainInput>;
 
 /**
  * The arguments a Request may hold only until it ends: the worker erases
  * them from the row, and the History never shows them. `client_secret` is
- * an old Save Cloudflare app row's.
+ * an old Save Cloudflare app row's; `code` and `code_verifier` an old
+ * connect's.
  */
 export const SECRET_ARGS = [
 	"api_token",
@@ -154,21 +137,12 @@ export type FleetRequest =
 	| { kind: "move"; slug: string | null; domain: string }
 	| ({ kind: "save-connection" } & SaveConnectionInput)
 	| { kind: "promote-connection" }
-	| ({ kind: "connect" } & ConnectInput)
 	| ({ kind: "use-domain" } & UseDomainInput);
 
 const empty = z.object({}).strict();
 const enrollArgs = enrollInput.omit({ slug: true }).strict();
 const moveArgs = z.object({ domain }).strict();
 const saveConnectionArgs = saveConnectionInput.strict();
-/** An older connect with a host prefix or a domain no longer parses: the CLI refuses both. */
-const connectArgs = z
-	.object({
-		code: z.string().regex(OAUTH_CODE_RE, "an OAuth code"),
-		code_verifier: z.string().regex(CODE_VERIFIER_RE, "a PKCE verifier"),
-		redirect_uri: z.string().regex(REDIRECT_URI_RE, "this app's callback"),
-	})
-	.strict();
 const useDomainArgs = useDomainInput.strict();
 
 export type ParseResult =
@@ -250,13 +224,12 @@ export function parseRequest(
 				reason:
 					"Save Cloudflare app no longer runs: infra sets the fleet's Cloudflare app (stacks/cloudflared)",
 			};
-		case "connect": {
-			const refused = namesNoSite();
-			if (refused) return refused;
-			const parsed = connectArgs.safeParse(raw);
-			if (!parsed.success) return argsError(kind, parsed.error);
-			return { ok: true, request: { kind, ...parsed.data } };
-		}
+		case "connect":
+			return {
+				ok: false,
+				reason:
+					"Cloudflare sign-in was removed; pick the domain on Connections",
+			};
 		case "use-domain": {
 			const refused = namesNoSite();
 			if (refused) return refused;
@@ -294,7 +267,6 @@ export function requestColumns(request: FleetRequest): {
 		}
 		case "promote-connection":
 			return { kind: request.kind, slug: null, args: {} };
-		case "connect":
 		case "use-domain": {
 			const { kind, ...args } = request;
 			return { kind, slug: null, args };
@@ -344,6 +316,19 @@ export const connectionView = z.object({
 	zone_id: z.string().max(64),
 });
 export type ConnectionView = z.infer<typeof connectionView>;
+
+/**
+ * One element of `homelab fleet connection domains --json`: a domain the
+ * fleet's Cloudflare login sees. `status` is Cloudflare's zone status; only
+ * `active` can be used.
+ */
+export const cloudflareDomain = z.object({
+	domain,
+	status: z.string().regex(/^[a-z_]{1,32}$/),
+	account_id: z.string().regex(CLOUDFLARE_ID_RE),
+	zone_id: z.string().regex(CLOUDFLARE_ID_RE),
+});
+export type CloudflareDomain = z.infer<typeof cloudflareDomain>;
 
 /** The hostname a Site gets on a Connection, as the CLI builds it. */
 export function siteHostname(connection: ConnectionView, slug: string): string {

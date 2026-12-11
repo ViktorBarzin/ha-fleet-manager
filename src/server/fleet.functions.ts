@@ -27,11 +27,11 @@ import {
 	enqueue,
 	enqueueEnroll,
 	enqueueUseDomain,
-	getDomainChoice,
 	getPlan,
 	getSite,
 	latestEnrolls,
 	listConnections,
+	listDomains,
 	listPlans,
 	listRequests,
 	listSites,
@@ -169,15 +169,15 @@ export const getConnections = createServerFn({ method: "GET" }).handler(
 	},
 );
 
-/** The signed-in admin's domain choice after Sign in with Cloudflare. */
-export const getMyDomainChoice = createServerFn({ method: "GET" }).handler(
+/** The domains the fleet's Cloudflare login sees, as the worker last stored them. */
+export const getDomains = createServerFn({ method: "GET" }).handler(
 	async () => {
-		const user = await fleetAdmin();
-		return getDomainChoice(pool.getDb(), user.username);
+		await fleetAdmin();
+		return listDomains(pool.getDb());
 	},
 );
 
-/** Use a domain the admin's waiting sign-in sees: queues use-domain. */
+/** Use an active domain the fleet's Cloudflare login sees: queues use-domain. */
 export const chooseDomain = createServerFn({ method: "POST" })
 	.validator(useDomainInput)
 	.handler(async ({ data }) => {

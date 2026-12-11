@@ -26,7 +26,7 @@ row. The worker holds the admin keys. Plan:
 | Site `/sites/<slug>` | Progress: the six steps with their times; status, Run now, Rotate tunnel, Move to the next Connection, Show logins, enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first). A Planned Site shows a Service tag box that enrolls it, and Delete this plan |
 | Enroll `/enroll` | slug, Service tag, Profile, Location, time zone, checked with the CLI's patterns (`src/lib/fleet.ts`); an empty Service tag saves a Planned Site |
 | How it works `/how` | the six steps, who does each and how long it took on the test Box, a diagram of the parts, and what a client does so the Boxes can use their domain |
-| Connections `/connections` | Domain: where the Boxes are reached (`<host prefix><site>.<domain>`); Finish switching when a switch stopped half way; Change domain, which signs in with Cloudflare and then offers the domains that sign-in sees in a dropdown, with an optional host prefix (see below) |
+| Connections `/connections` | Domain: where the Boxes are reached (`<host prefix><site>.<domain>`); Finish switching when a switch stopped half way; a dropdown of the domains the fleet's Cloudflare login sees (not yet active ones listed but disabled), an optional host prefix, a preview, and Use this domain (see below) |
 | History `/history` | every Request, newest first, with its output |
 | USB stick `/stick` | a wizard, one question or command per screen: is the stick FAT32; if not, which computer (this browser's OS offered first, from its user agent), then find the stick and format it with a command that checks the disk is on USB (`src/lib/stick-commands.ts`); then Write to stick, which in Chrome or Edge copies the image's files onto the stick and reads them back. Other browsers get the image to download for Etcher |
 
@@ -62,56 +62,40 @@ through a shell.
 | save-connection | `homelab fleet connection save --domain=D --host-prefix=P --account-id=A --zone-id=Z`, token on stdin. The page no longer makes one; old rows still parse |
 | promote-connection | `homelab fleet connection promote` |
 | save-cloudflare-app | none: infra sets the Cloudflare app now. The app makes no such Request; an old row is refused and loses its `client_secret` |
-| connect | `homelab fleet connection connect --redirect-uri=U`, `{"code","code_verifier"}` as JSON on stdin; its last stdout line is `domains: <names>` |
+| connect | none: Sign in with Cloudflare was removed. An old row is refused ("Cloudflare sign-in was removed; pick the domain on Connections") and loses its `code` and `code_verifier` |
 | use-domain | `homelab fleet connection use <domain> --host-prefix=P` (P may be empty) |
 
 After run, rotate, move, enroll, remove and use-domain the worker polls status
 at once; after a Connection command, at start and on every status poll it
-refreshes the cached `connection list --json` and `connection app show --json`
-(the client ID in `cloudflare_app`), so a change made with the CLI shows within
-one poll. When a Request ends, done or failed, the worker erases its
-`api_token`, `client_secret`, `code` and `code_verifier`; the History never
+refreshes the cached `connection list --json` (in `connections`) and
+`connection domains --json` (in `cloudflare_domains`), so a change made with
+the CLI or in Cloudflare shows within one poll. A failed or garbled read keeps
+the rows stored before. When a Request ends, done or failed, the worker erases
+its `api_token`, `client_secret`, `code` and `code_verifier`; the History never
 shows them.
 
-## Sign in with Cloudflare
+## Picking the domain
 
-A Fleet admin connects a client's Cloudflare account without handling an
-API token or the client's password. The fleet has one OAuth app, which
-infra Terraform registers in our own Cloudflare account and keeps private
-(`stacks/cloudflared`). Infra writes its client ID and secret to Vault
-`secret/ha-fleet/_cloudflare_app`; the worker's `connection app show
---json` caches the client ID in `cloudflare_app`. Until it has one, Change
-domain comes back to Connections saying so.
+The fleet holds one Cloudflare token over every account of Viktor's
+Cloudflare login, so no Fleet admin signs in to Cloudflare. A client gets
+their domain onto the list like this (`/how` lists the same steps):
 
-1. The client creates a free Cloudflare account, buys the domain in it
-   with Cloudflare Registrar (or adds a domain they own and switches its
-   nameservers), and invites the Fleet admin's Cloudflare login as an
-   Administrator under Manage Account > Members. `/how` lists these steps.
-2. The Fleet admin accepts the invite and clicks Change domain on
-   Connections, which opens `GET /connections/connect` (no query). With
-   no sign-in here in the last 10 minutes it sends the admin to sign in
-   again, and the return path is `/connections/connect`, so the browser
-   goes straight on. It stores a pending sign-in in `cloudflare_sign_ins`
-   (state and PKCE verifier, 32 random bytes each, and the admin) and
-   redirects to Cloudflare's authorize page with the S256 challenge. No
-   cookie holds any of it.
-3. The admin signs in to Cloudflare as themselves, picks the client's
-   account and approves. Cloudflare sends the browser to
-   `GET /connections/callback?code=&state=`, which takes the pending
-   sign-in once, for the same admin, within 10 minutes, and queues a
-   `connect` Request. Expired rows are deleted on the way.
-4. The worker runs `connection connect`: the CLI swaps the code, keeps
-   the sign-in in Vault for 10 minutes and prints the domains it sees.
-   The page reads the admin's newest connect (`src/lib/domain-choice.ts`)
-   and offers those domains for 10 minutes after it finished.
-5. The admin picks a domain and an optional host prefix and clicks Use
-   this domain, which queues `use-domain`. The CLI makes the token for
-   that domain, saves the Connection, moves every Site and promotes it.
-   If it stops half way, Finish switching queues Move every Site and
-   Promote.
+1. The client creates a free Cloudflare account, buys the domain there (or
+   adds a domain they own and switches its nameservers to Cloudflare), and
+   invites Viktor's Cloudflare login as an Administrator under Manage
+   Account > Members.
+2. Viktor accepts the invite. The worker's next `connection domains --json`
+   lists the domain with Cloudflare's zone status; it can be picked once
+   the status is `active`.
+3. A Fleet admin picks the domain and an optional host prefix on
+   Connections and clicks Use this domain. `chooseDomain` refuses a domain
+   not in `cloudflare_domains` or not active, and refuses a second switch
+   while one is queued or running; it queues `use-domain`. The CLI makes
+   the token for that domain, saves the Connection, moves every Site and
+   promotes it, and does nothing when the domain and prefix are already
+   current. If it stops half way, Finish switching queues Move every Site
+   and Promote.
 
-The public origin is `CLOUD_PUBLIC_URL` on Cloud, else the first
-`PUBLIC_ORIGINS` entry; never the request's Host header.
 A Request left `running` by a stopped worker fails with `worker restarted`
 when the next one starts. SIGTERM stops the claiming and waits for the
 Request in hand, so give the pod a termination grace period longer than an

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+	cloudflareDomain,
 	enrollInput,
 	KIND_LABELS,
 	parseRequest,
@@ -15,7 +16,7 @@ const ID = "0123456789abcdef0123456789abcdef";
 const CLIENT_ID = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
 const SECRET = "cf-client-secret-0123456789abcdef";
 const CODE = "cf-code.0123456789abcdef";
-const VERIFIER = "dBjftJeZ4CVP-mpw0ZzQdfOkUU9pXHO6Hj8d5O0vA8M";
+const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 
 describe("the Enroll form", () => {
 	const good = {
@@ -114,12 +115,6 @@ describe("parseRequest", () => {
 				api_token: TOKEN,
 			},
 			{ kind: "promote-connection" },
-			{
-				kind: "connect",
-				code: CODE,
-				code_verifier: VERIFIER,
-				redirect_uri: "https://fleet.example/connections/callback",
-			},
 			{ kind: "use-domain", domain: "example.org", host_prefix: "fleet-" },
 			{ kind: "use-domain", domain: "example.org", host_prefix: "" },
 		] as const;
@@ -139,28 +134,6 @@ describe("parseRequest", () => {
 		["promote with a site", "promote-connection", "site-1", {}],
 		["save-connection with a site", "save-connection", "site-1", {}],
 		["move to a bad domain", "move", null, { domain: "-x" }],
-		[
-			"an old connect with a host prefix and a domain",
-			"connect",
-			null,
-			{
-				code: CODE,
-				code_verifier: VERIFIER,
-				redirect_uri: "https://fleet.example/connections/callback",
-				host_prefix: "fleet-",
-				domain: "example.org",
-			},
-		],
-		[
-			"connect with a short code verifier",
-			"connect",
-			null,
-			{
-				code: CODE,
-				code_verifier: "short",
-				redirect_uri: "https://fleet.example/connections/callback",
-			},
-		],
 		[
 			"use-domain with a dot in the host prefix",
 			"use-domain",
@@ -224,11 +197,20 @@ describe("parseRequest", () => {
 		expect(KIND_LABELS["save-cloudflare-app"]).toBe("Save Cloudflare app");
 	});
 
-	test("a finished connect, its code and verifier erased, does not parse", () => {
-		const result = parseRequest("connect", null, {
-			redirect_uri: "https://fleet.example/connections/callback",
-		});
-		expect(result.ok).toBe(false);
+	test("an old connect is refused: the fleet's own token lists the domains now", () => {
+		const refused = {
+			ok: false as const,
+			reason: "Cloudflare sign-in was removed; pick the domain on Connections",
+		};
+		expect(
+			parseRequest("connect", null, {
+				code: CODE,
+				code_verifier: VERIFIER,
+				redirect_uri: "https://fleet.example/connections/callback",
+			}),
+		).toEqual(refused);
+		expect(parseRequest("connect", null, {})).toEqual(refused);
+		expect(KIND_LABELS.connect).toBe("Connect Cloudflare");
 	});
 
 	test("a save-connection without its token, after the worker erased it, does not parse", () => {
@@ -296,4 +278,30 @@ test("siteHostname tells two Connections on one domain apart", () => {
 			"site-1",
 		),
 	).toBe("site-1.example.com");
+});
+
+describe("cloudflareDomain", () => {
+	const good = {
+		domain: "example.com",
+		status: "pending",
+		account_id: ID,
+		zone_id: ID,
+	};
+
+	test("takes the CLI's shape, whatever Cloudflare's status", () => {
+		expect(cloudflareDomain.parse(good)).toEqual(good);
+		expect(cloudflareDomain.parse({ ...good, status: "active" })).toEqual({
+			...good,
+			status: "active",
+		});
+	});
+
+	test.each([
+		["an upper-case domain", { ...good, domain: "Example.com" }],
+		["markup in the status", { ...good, status: "<b>" }],
+		["a short account ID", { ...good, account_id: "abc" }],
+		["no zone ID", { ...good, zone_id: undefined }],
+	])("refuses %s", (_name, value) => {
+		expect(cloudflareDomain.safeParse(value).success).toBe(false);
+	});
 });

@@ -174,23 +174,22 @@ const control = Bun.serve({
 				on conflict (slot) do update set payload = excluded.payload`;
 			return Response.json({ ok: true });
 		}
-		if (pathname === "/cloudflare-app") {
-			// The row the worker writes from `connection app show --json`.
-			const clientId = body.client_id === null ? null : String(body.client_id);
-			await database.client`insert into cloudflare_app (id, client_id, polled_at)
-				values (1, ${clientId}, now())
-				on conflict (id) do update set client_id = excluded.client_id`;
-			return Response.json({ ok: true });
-		}
-		if (pathname === "/finish-connect") {
-			// The worker ending the newest connect, and telling the pages.
+		if (pathname === "/domains") {
+			// The worker storing `connection domains --json`, and telling the pages.
+			const list = body.domains as {
+				domain: string;
+				status: string;
+				account_id: string;
+				zone_id: string;
+			}[];
 			await database.client.begin(async (tx) => {
-				await tx`update requests set state = ${String(body.state)},
-					output = ${String(body.output)}, started_at = now(), finished_at = now()
-					where id = (select max(id) from requests where kind = 'connect')`;
+				await tx`delete from cloudflare_domains`;
+				for (const d of list)
+					await tx`insert into cloudflare_domains (domain, status, account_id, zone_id, refreshed_at)
+						values (${d.domain}, ${d.status}, ${d.account_id}, ${d.zone_id}, now())`;
 				const payload = JSON.stringify({
 					to: null,
-					event: { type: "invalidate", keys: [["requests"]], source: null },
+					event: { type: "invalidate", keys: [["domains"]], source: null },
 				});
 				await tx`select pg_notify(${app.realtimeChannel}, ${payload})`;
 			});
@@ -222,8 +221,7 @@ const control = Bun.serve({
 			await database.client`delete from site_status`;
 			await database.client`delete from connections`;
 			await database.client`delete from reveals`;
-			await database.client`delete from cloudflare_app`;
-			await database.client`delete from cloudflare_sign_ins`;
+			await database.client`delete from cloudflare_domains`;
 			return Response.json({ ok: true });
 		}
 		if (pathname === "/reveals") {

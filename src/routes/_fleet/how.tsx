@@ -159,19 +159,19 @@ function HowPage() {
 				<ol className="list-decimal space-y-1 pl-5 text-sm">
 					<li>The client creates a free Cloudflare account.</li>
 					<li>
-						The client adds the domain to it, or buys one there with Cloudflare
-						Registrar.
+						The client buys the domain there, or adds a domain they own and
+						switches its nameservers to Cloudflare.
 					</li>
 					<li>
-						Under Manage Account &gt; Members, the client invites your
+						Under Manage Account &gt; Members, the client invites Viktor's
 						Cloudflare login as an Administrator.
 					</li>
 					<li>
-						You accept the invite, then click Change domain on{" "}
+						Once Viktor accepts, the domain appears on{" "}
 						<Link to="/connections" className="underline">
 							Connections
-						</Link>{" "}
-						and pick the domain.
+						</Link>
+						. Pick it there when Cloudflare shows it as active.
 					</li>
 				</ol>
 			</Section>

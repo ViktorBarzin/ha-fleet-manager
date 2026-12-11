@@ -12,6 +12,7 @@ import { eq } from "drizzle-orm";
 
 import type { SiteStatus } from "#/lib/fleet";
 import {
+	cloudflareDomains,
 	connections,
 	plannedSites,
 	requests,
@@ -24,11 +25,11 @@ import {
 	enqueue,
 	enqueueEnroll,
 	enqueueUseDomain,
-	getDomainChoice,
 	getPlan,
 	getSite,
 	latestEnrolls,
 	listConnections,
+	listDomains,
 	listPlans,
 	listRequests,
 	listSites,
@@ -39,7 +40,7 @@ const ID = "0123456789abcdef0123456789abcdef";
 const TOKEN = "cf-token-0123456789abcdefghij";
 const SECRET = "cf-client-secret-0123456789abcdef";
 const CODE = "cf-code.0123456789abcdef";
-const VERIFIER = "dBjftJeZ4CVP-mpw0ZzQdfOkUU9pXHO6Hj8d5O0vA8M";
+const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 
 let t: Awaited<ReturnType<typeof testDb>>;
 beforeAll(async () => {
@@ -54,6 +55,7 @@ beforeEach(async () => {
 	await t.db.delete(siteStatus);
 	await t.db.delete(connections);
 	await t.db.delete(plannedSites);
+	await t.db.delete(cloudflareDomains);
 });
 
 function site(slug: string): SiteStatus {
@@ -105,11 +107,14 @@ describe.skipIf(!adminUrl)("the web app's data", () => {
 			args: { client_id: "client-1", client_secret: SECRET },
 			requestedBy: "viktor",
 		});
-		await enqueue(t.db, "viktor", {
+		await t.db.insert(requests).values({
 			kind: "connect",
-			code: CODE,
-			code_verifier: VERIFIER,
-			redirect_uri: "https://fleet.example/connections/callback",
+			args: {
+				code: CODE,
+				code_verifier: VERIFIER,
+				redirect_uri: "https://fleet.example/connections/callback",
+			},
+			requestedBy: "viktor",
 		});
 		const later = await listRequests(t.db, { limit: 2 });
 		const shown = JSON.stringify(later);
@@ -229,68 +234,42 @@ describe.skipIf(!adminUrl)("planned Sites", () => {
 });
 
 const T0 = new Date("2026-12-11T10:00:00Z");
-const minutes = (n: number) => new Date(T0.getTime() + n * 60_000);
 
-/** A connect Request as the worker leaves it. */
-async function connectRow(
-	who: string,
-	state: "queued" | "running" | "done" | "failed",
-	output = "",
-	finishedAt: Date | null = null,
-) {
-	const [row] = await t.db
-		.insert(requests)
-		.values({
-			kind: "connect",
-			args: { redirect_uri: "https://fleet.example/connections/callback" },
-			requestedBy: who,
-			state,
-			output,
-			finishedAt,
-		})
-		.returning({ id: requests.id });
-	return row?.id ?? 0;
+async function storeDomains(list: [string, string][], at = T0) {
+	await t.db.delete(cloudflareDomains);
+	for (const [domain, status] of list)
+		await t.db
+			.insert(cloudflareDomains)
+			.values({ domain, status, accountId: ID, zoneId: ID, refreshedAt: at });
 }
 
-describe.skipIf(!adminUrl)("the domain choice", () => {
-	const DOMAINS = "homelab fleet: code swapped\ndomains: a.example b.example";
-
-	test("comes from the admin's own newest connect", async () => {
-		expect(await getDomainChoice(t.db, "anna", T0)).toEqual({ state: "none" });
-		await connectRow("anna", "done", DOMAINS, T0);
-		await connectRow("boris", "running");
-		expect(await getDomainChoice(t.db, "anna", minutes(1))).toEqual({
-			state: "ready",
-			domains: ["a.example", "b.example"],
-			expiresAt: minutes(10).toISOString(),
-		});
-		expect(await getDomainChoice(t.db, "boris", minutes(1))).toEqual({
-			state: "reading",
-		});
-		await connectRow("anna", "queued");
-		expect(await getDomainChoice(t.db, "anna", minutes(1))).toEqual({
-			state: "reading",
+describe.skipIf(!adminUrl)("the domains", () => {
+	test("are listed by domain with when the worker stored them", async () => {
+		expect(await listDomains(t.db)).toEqual({ domains: [], refreshedAt: null });
+		await storeDomains([
+			["b.example", "active"],
+			["a.example", "pending"],
+		]);
+		expect(await listDomains(t.db)).toEqual({
+			domains: [
+				{
+					domain: "a.example",
+					status: "pending",
+					account_id: ID,
+					zone_id: ID,
+				},
+				{ domain: "b.example", status: "active", account_id: ID, zone_id: ID },
+			],
+			refreshedAt: T0.toISOString(),
 		});
 	});
 
-	test("Use domain queues one use-domain for a listed domain, and then the choice is gone", async () => {
-		await connectRow("anna", "done", DOMAINS, T0);
-		await expect(
-			enqueueUseDomain(
-				t.db,
-				"anna",
-				{ domain: "c.example", host_prefix: "" },
-				null,
-				minutes(1),
-			),
-		).rejects.toThrow("c.example is not a domain this sign-in sees");
-		const id = await enqueueUseDomain(
-			t.db,
-			"anna",
-			{ domain: "b.example", host_prefix: "fleet-" },
-			null,
-			minutes(1),
-		);
+	test("Use domain queues one use-domain for an active listed domain", async () => {
+		await storeDomains([["b.example", "active"]]);
+		const id = await enqueueUseDomain(t.db, "anna", {
+			domain: "b.example",
+			host_prefix: "fleet-",
+		});
 		const [row] = await t.db.select().from(requests).where(eq(requests.id, id));
 		expect(row).toMatchObject({
 			kind: "use-domain",
@@ -299,38 +278,51 @@ describe.skipIf(!adminUrl)("the domain choice", () => {
 			requestedBy: "anna",
 			state: "queued",
 		});
-		expect(await getDomainChoice(t.db, "anna", minutes(1))).toEqual({
-			state: "none",
-		});
-		await expect(
-			enqueueUseDomain(
-				t.db,
-				"anna",
-				{ domain: "b.example", host_prefix: "fleet-" },
-				null,
-				minutes(1),
-			),
-		).rejects.toThrow("Sign in with Cloudflare again");
 	});
 
-	test("another admin's use-domain leaves the choice, and an old one is refused", async () => {
-		await connectRow("anna", "done", DOMAINS, T0);
-		await enqueue(t.db, "boris", {
-			kind: "use-domain",
-			domain: "a.example",
-			host_prefix: "",
-		});
-		expect((await getDomainChoice(t.db, "anna", minutes(1))).state).toBe(
-			"ready",
+	test.each([
+		[
+			"a domain not listed",
+			{ domain: "c.example", host_prefix: "" },
+			"c.example is not a domain the fleet's Cloudflare login sees",
+		],
+		[
+			"a domain still waiting for its nameservers",
+			{ domain: "a.example", host_prefix: "" },
+			"a.example is not active on Cloudflare yet",
+		],
+		[
+			"a host prefix that starts with a dash",
+			{ domain: "b.example", host_prefix: "-x" },
+			"The host prefix takes letters",
+		],
+	])("Use domain refuses %s and queues nothing", async (_name, input, reason) => {
+		await storeDomains([
+			["a.example", "pending"],
+			["b.example", "active"],
+		]);
+		await expect(enqueueUseDomain(t.db, "anna", input)).rejects.toThrow(reason);
+		expect(await t.db.select().from(requests)).toEqual([]);
+	});
+
+	test("a double click, or a second admin while a switch waits, queues one", async () => {
+		await storeDomains([["b.example", "active"]]);
+		const input = { domain: "b.example", host_prefix: "" };
+		const results = await Promise.allSettled([
+			enqueueUseDomain(t.db, "anna", input),
+			enqueueUseDomain(t.db, "anna", input),
+		]);
+		expect(results.map((r) => r.status).sort()).toEqual([
+			"fulfilled",
+			"rejected",
+		]);
+		await expect(enqueueUseDomain(t.db, "boris", input)).rejects.toThrow(
+			"A domain switch is already queued",
 		);
-		await expect(
-			enqueueUseDomain(
-				t.db,
-				"anna",
-				{ domain: "a.example", host_prefix: "" },
-				null,
-				minutes(11),
-			),
-		).rejects.toThrow("Sign in with Cloudflare again");
+		await t.db.update(requests).set({ state: "done" });
+		await enqueueUseDomain(t.db, "boris", input);
+		expect(
+			(await t.db.select().from(requests)).map((r) => r.requestedBy).sort(),
+		).toEqual(["anna", "boris"]);
 	});
 });

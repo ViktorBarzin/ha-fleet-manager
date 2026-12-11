@@ -1,33 +1,40 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
-import { type ReactNode, useState } from "react";
-import { z } from "zod";
+import { useState } from "react";
 
 import { ErrorNote, Field } from "#/components/fleet";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
-import { CONNECT_PATH } from "#/lib/cloudflare";
-import { CONNECT_HOST_PREFIX_RE, type ConnectionView } from "#/lib/fleet";
+import {
+	ACTIVE,
+	canUse,
+	domainLabel,
+	initialPick,
+	prefixFor,
+} from "#/lib/domains";
+import {
+	type CloudflareDomain,
+	type ConnectionView,
+	USE_DOMAIN_HOST_PREFIX_RE,
+	type UseDomainInput,
+} from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import {
 	chooseDomain,
 	getConnections,
-	getMyDomainChoice,
+	getDomains,
 	moveSite,
 	promoteConnection,
 } from "#/server/fleet.functions";
 
 /**
- * Domain: which domain the Boxes are reached from. Change domain signs in
- * with Cloudflare as the Fleet admin; the worker lists the domains that
- * sign-in sees, and Use this domain makes the token, moves every Site and
- * makes it current. The account and the tunnel follow from the domain.
+ * Domain: which domain the Boxes are reached from. The fleet's Cloudflare
+ * login sees every client's domain; a Fleet admin picks one, and Use this
+ * domain makes the token, moves every Site and makes it current. The
+ * account and the tunnel follow from the domain.
  */
 export const Route = createFileRoute("/_fleet/connections")({
-	validateSearch: z.object({
-		connect_error: z.string().max(200).optional().catch(undefined),
-	}),
 	component: DomainPage,
 });
 
@@ -54,6 +61,10 @@ function DomainPage() {
 		queryKey: fleetKeys.connections,
 		queryFn: () => getConnections(),
 	});
+	const domains = useQuery({
+		queryKey: fleetKeys.domains,
+		queryFn: () => getDomains(),
+	});
 	const current = list.data?.find((c) => c.state === "current") ?? null;
 	const next = list.data?.find((c) => c.state === "next") ?? null;
 
@@ -77,7 +88,19 @@ function DomainPage() {
 				</p>
 			)}
 			{next ? <FinishSwitching next={next} /> : null}
-			<ChangeDomain current={current} />
+			{list.isPending || list.isError ? null : domains.isPending ? (
+				<p className="text-sm text-muted-foreground">Loading...</p>
+			) : domains.isError ? (
+				<ErrorNote error={domains.error} />
+			) : domains.data.domains.length === 0 ? (
+				<p className="text-sm text-muted-foreground" data-testid="no-domains">
+					No domains yet. A client adds their domain to their Cloudflare account
+					and invites Viktor's Cloudflare login as an Administrator; it shows up
+					here.
+				</p>
+			) : (
+				<PickDomain domains={domains.data.domains} current={current} />
+			)}
 		</main>
 	);
 }
@@ -112,110 +135,26 @@ function FinishSwitching({ next }: { next: ConnectionView }) {
 	);
 }
 
-function ChangeDomainButton() {
-	return (
-		<Button asChild variant="outline" className="self-start">
-			<a href={CONNECT_PATH}>Change domain</a>
-		</Button>
-	);
-}
-
-function ChangeDomain({ current }: { current: ConnectionView | null }) {
-	const search = Route.useSearch();
-	const choice = useQuery({
-		queryKey: fleetKeys.domainChoice,
-		queryFn: () => getMyDomainChoice(),
-	});
-	const [switched, setSwitched] = useState(false);
-
-	let body: ReactNode;
-	if (switched)
-		body = (
-			<>
-				<Queued text="Switch queued." />
-				<ChangeDomainButton />
-			</>
-		);
-	else if (choice.isPending)
-		body = <p className="text-sm text-muted-foreground">Loading...</p>;
-	else if (choice.isError) body = <ErrorNote error={choice.error} />;
-	else if (choice.data.state === "reading")
-		body = (
-			<p className="text-sm text-muted-foreground" data-testid="reading">
-				Reading the domains your Cloudflare login can see...
-			</p>
-		);
-	else if (choice.data.state === "ready")
-		body = (
-			<PickDomain
-				domains={choice.data.domains}
-				current={current}
-				onQueued={() => setSwitched(true)}
-			/>
-		);
-	else
-		body = (
-			<>
-				{choice.data.state === "failed" ? (
-					<p
-						role="alert"
-						className="text-sm text-destructive"
-						data-testid="choice-failed"
-					>
-						{choice.data.reason}
-					</p>
-				) : null}
-				<ChangeDomainButton />
-			</>
-		);
-
-	return (
-		<div className="flex flex-col gap-3">
-			{body}
-			{search.connect_error ? (
-				<p
-					role="alert"
-					className="text-sm text-destructive"
-					data-testid="connect-error"
-				>
-					{search.connect_error}
-				</p>
-			) : null}
-		</div>
-	);
-}
-
 function PickDomain({
 	domains,
 	current,
-	onQueued,
 }: {
-	domains: string[];
+	domains: CloudflareDomain[];
 	current: ConnectionView | null;
-	onQueued: () => void;
 }) {
 	const queryClient = useQueryClient();
-	const [domain, setDomain] = useState(
-		current && domains.includes(current.domain)
-			? current.domain
-			: (domains[0] ?? ""),
+	const [pick, setPick] = useState<UseDomainInput>(() =>
+		initialPick(domains, current),
 	);
-	const [hostPrefix, setHostPrefix] = useState("");
-	const prefixOk = CONNECT_HOST_PREFIX_RE.test(hostPrefix);
+	const prefixOk = USE_DOMAIN_HOST_PREFIX_RE.test(pick.host_prefix);
 	const use = useMutation({
-		mutationFn: () =>
-			chooseDomain({
-				data: { domain, host_prefix: hostPrefix },
-				headers: headers(),
-			}),
-		onSuccess: async () => {
-			// Realtime skips the tab that queued it, so refetch here.
-			await queryClient.invalidateQueries({
-				queryKey: fleetKeys.domainChoice,
-			});
-			onQueued();
-		},
+		mutationFn: () => chooseDomain({ data: pick, headers: headers() }),
+		// Realtime skips the tab that queued it, so refetch here.
+		onSuccess: () =>
+			queryClient.invalidateQueries({ queryKey: fleetKeys.requests }),
 	});
+
+	if (use.isSuccess) return <Queued text="Switch queued." />;
 
 	return (
 		<form
@@ -223,19 +162,28 @@ function PickDomain({
 			data-testid="pick-domain"
 			onSubmit={(e) => {
 				e.preventDefault();
-				if (prefixOk) use.mutate();
+				if (canUse(pick, domains, current)) use.mutate();
 			}}
 		>
 			<Field id="domain" label="Domain">
 				<select
 					id="domain"
-					value={domain}
-					onChange={(e) => setDomain(e.target.value)}
+					value={pick.domain}
+					onChange={(e) =>
+						setPick({
+							domain: e.target.value,
+							host_prefix: prefixFor(e.target.value, current),
+						})
+					}
 					className="h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm"
 				>
-					{domains.map((name) => (
-						<option key={name} value={name}>
-							{name}
+					{domains.map((zone) => (
+						<option
+							key={zone.domain}
+							value={zone.domain}
+							disabled={zone.status !== ACTIVE}
+						>
+							{domainLabel(zone)}
 						</option>
 					))}
 				</select>
@@ -248,21 +196,23 @@ function PickDomain({
 			>
 				<Input
 					id="host_prefix"
-					value={hostPrefix}
+					value={pick.host_prefix}
 					aria-invalid={!prefixOk}
-					onChange={(e) => setHostPrefix(e.target.value.trim())}
+					onChange={(e) =>
+						setPick({ ...pick, host_prefix: e.target.value.trim() })
+					}
 				/>
 			</Field>
 			<p className="text-sm" data-testid="preview">
 				Boxes will be reached at{" "}
 				<code className="rounded bg-muted px-1.5 py-0.5">
-					{hostnames(hostPrefix, domain)}
+					{hostnames(pick.host_prefix, pick.domain)}
 				</code>
 			</p>
 			<Button
 				type="submit"
 				className="self-start"
-				disabled={!prefixOk || use.isPending}
+				disabled={!canUse(pick, domains, current) || use.isPending}
 			>
 				Use this domain
 			</Button>

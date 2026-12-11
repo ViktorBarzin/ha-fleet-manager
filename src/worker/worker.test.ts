@@ -15,9 +15,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { eq } from "drizzle-orm";
 
-import type { ConnectionView, SiteStatus } from "#/lib/fleet";
+import type { CloudflareDomain, ConnectionView, SiteStatus } from "#/lib/fleet";
 import {
-	cloudflareApp,
+	cloudflareDomains,
 	connections,
 	requests,
 	siteStatus,
@@ -31,7 +31,7 @@ const ID = "0123456789abcdef0123456789abcdef";
 const TOKEN = "cf-token-0123456789abcdefghij";
 const SECRET = "cf-client-secret-0123456789abcdef";
 const CODE = "cf-code.0123456789abcdef";
-const VERIFIER = "dBjftJeZ4CVP-mpw0ZzQdfOkUU9pXHO6Hj8d5O0vA8M";
+const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CALLBACK = "https://fleet.example/connections/callback";
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -69,6 +69,35 @@ const current: ConnectionView = {
 	zone_id: ID,
 };
 
+const activeZone: CloudflareDomain = {
+	domain: "example.com",
+	status: "active",
+	account_id: ID,
+	zone_id: ID,
+};
+const zones: CloudflareDomain[] = [
+	{ ...activeZone, domain: "a.example", status: "pending" },
+	activeZone,
+];
+
+function setDomains(text: string) {
+	writeFileSync(join(dir, "domains.json"), text);
+}
+
+async function storedDomains() {
+	return (
+		await t.db
+			.select()
+			.from(cloudflareDomains)
+			.orderBy(cloudflareDomains.domain)
+	).map((r) => ({
+		domain: r.domain,
+		status: r.status,
+		account_id: r.accountId,
+		zone_id: r.zoneId,
+	}));
+}
+
 function setStatus(sites: SiteStatus[]) {
 	writeFileSync(join(dir, "status.json"), JSON.stringify(sites));
 }
@@ -95,7 +124,7 @@ function worker(
 			FAKE_STDIN: join(dir, "stdin"),
 			FAKE_STATUS: join(dir, "status.json"),
 			FAKE_CONNECTIONS: join(dir, "connections.json"),
-			FAKE_APP: join(dir, "app.json"),
+			FAKE_DOMAINS: join(dir, "domains.json"),
 			...env,
 		},
 		slackWebhookUrl: "https://hooks.example/x",
@@ -136,18 +165,15 @@ beforeEach(async () => {
 	slack = [];
 	setStatus([site()]);
 	writeFileSync(join(dir, "connections.json"), JSON.stringify([current]));
-	writeFileSync(
-		join(dir, "app.json"),
-		JSON.stringify({ client_id: "client-1" }),
-	);
+	setDomains(JSON.stringify(zones));
 	await t.db.delete(requests);
-	await t.db.delete(cloudflareApp);
+	await t.db.delete(cloudflareDomains);
 	await t.db.delete(siteStatus);
 	await t.db.delete(connections);
 });
 
 describe.skipIf(!adminUrl)("the worker", () => {
-	test("at start it fails orphans, caches connections and the Cloudflare app, and polls status, with no Slack", async () => {
+	test("at start it fails orphans, caches connections and the domains, and polls status, with no Slack", async () => {
 		const orphan = await queue("run", "site-1");
 		await t.db
 			.update(requests)
@@ -159,15 +185,13 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		expect((await request(orphan)).output).toBe("worker restarted");
 		expect(calls()).toEqual([
 			"fleet connection list --json",
-			"fleet connection app show --json",
+			"fleet connection domains --json",
 			"fleet status --json",
 		]);
 		expect(
 			(await t.db.select().from(connections)).map((r) => r.payload),
 		).toEqual([current]);
-		expect(
-			(await t.db.select().from(cloudflareApp)).map((r) => r.clientId),
-		).toEqual(["client-1"]);
+		expect(await storedDomains()).toEqual(zones);
 		expect(
 			(await t.db.select().from(siteStatus)).map((r) => r.payload),
 		).toEqual([site()]);
@@ -238,7 +262,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		expect(calls().slice(3)).toEqual([
 			`fleet connection save --domain=example.org --host-prefix= --account-id=${ID} --zone-id=${ID}`,
 			"fleet connection list --json",
-			"fleet connection app show --json",
+			"fleet connection domains --json",
 		]);
 		expect(slack).toEqual(["HA fleet: connection example.org saved by admin"]);
 	});
@@ -258,12 +282,9 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		);
 		expect(row.args).toEqual({ client_id: "client-2" });
 		expect(calls().slice(3)).toEqual([]);
-		expect(
-			(await t.db.select().from(cloudflareApp)).map((r) => r.clientId),
-		).toEqual(["client-1"]);
 	});
 
-	test("Connect sends the code and verifier on stdin as JSON, erases them and keeps the domains it printed", async () => {
+	test("a leftover connect is refused, runs nothing and loses its code and verifier", async () => {
 		const w = worker();
 		await w.init();
 		const id = await queue("connect", null, {
@@ -271,33 +292,40 @@ describe.skipIf(!adminUrl)("the worker", () => {
 			code_verifier: VERIFIER,
 			redirect_uri: CALLBACK,
 		});
-		await w.processNext();
+		expect(await w.processNext()).toBe(true);
 		const row = await request(id);
-		expect(row.state).toBe("done");
+		expect(row.state).toBe("failed");
+		expect(row.output).toBe(
+			"refused: Cloudflare sign-in was removed; pick the domain on Connections",
+		);
 		expect(row.args).toEqual({ redirect_uri: CALLBACK });
-		expect(row.output).toContain("domains: example.com example.org");
-		expect(JSON.parse(readFileSync(join(dir, "stdin"), "utf8"))).toEqual({
-			code: CODE,
-			code_verifier: VERIFIER,
-		});
-		const all = calls().join("\n");
-		expect(all).not.toContain(CODE);
-		expect(all).not.toContain(VERIFIER);
-		// It mints nothing and moves nothing: no status poll, no refresh.
-		expect(calls().slice(3)).toEqual([
-			`fleet connection connect --redirect-uri=${CALLBACK}`,
-		]);
+		expect(calls().slice(3)).toEqual([]);
 		expect(slack).toEqual([]);
+	});
 
-		const failing = worker({ FAKE_FAIL: "connect" });
-		const failed = await queue("connect", null, {
-			code: CODE,
-			code_verifier: VERIFIER,
-			redirect_uri: CALLBACK,
-		});
-		await failing.processNext();
-		expect((await request(failed)).state).toBe("failed");
-		expect((await request(failed)).args).toEqual({ redirect_uri: CALLBACK });
+	test("the domains replace the stored ones; a failed or garbled read keeps them", async () => {
+		const w = worker();
+		await w.init();
+		setDomains(JSON.stringify([activeZone]));
+		await w.refreshConnections();
+		expect(await storedDomains()).toEqual([activeZone]);
+
+		setDomains("not json");
+		await w.refreshConnections();
+		expect(await storedDomains()).toEqual([activeZone]);
+
+		setDomains(JSON.stringify(zones));
+		await worker({ FAKE_FAIL: "domains" }).refreshConnections();
+		expect(await storedDomains()).toEqual([activeZone]);
+
+		// One element in the wrong shape is dropped; the rest are stored.
+		setDomains(JSON.stringify([...zones, { domain: "<b>" }]));
+		await w.refreshConnections();
+		expect(await storedDomains()).toEqual(zones);
+
+		setDomains("[]");
+		await w.refreshConnections();
+		expect(await storedDomains()).toEqual([]);
 	});
 
 	test("Use domain runs connection use, then refreshes connections and status, and tells Slack", async () => {
@@ -313,7 +341,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 			"fleet connection use example.org --host-prefix=fleet-",
 			"fleet status --json",
 			"fleet connection list --json",
-			"fleet connection app show --json",
+			"fleet connection domains --json",
 		]);
 		expect(slack).toEqual(["HA fleet: domain example.org chosen by admin"]);
 
@@ -377,17 +405,17 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		expect(statusCalls.length).toBeGreaterThanOrEqual(2);
 	}, 10_000);
 
-	test("on its interval the loop also re-reads the connections and the Cloudflare app", async () => {
+	test("on its interval the loop also re-reads the connections and the domains", async () => {
 		const w = worker({}, 100);
 		await w.start();
 		await Bun.sleep(450);
 		await w.stop();
 		const lists = calls().filter((c) => c === "fleet connection list --json");
-		const apps = calls().filter(
-			(c) => c === "fleet connection app show --json",
+		const domains = calls().filter(
+			(c) => c === "fleet connection domains --json",
 		);
 		expect(lists.length).toBeGreaterThanOrEqual(3);
-		expect(apps.length).toBeGreaterThanOrEqual(3);
+		expect(domains.length).toBeGreaterThanOrEqual(3);
 	}, 10_000);
 });
 
@@ -405,7 +433,7 @@ describe.skipIf(!adminUrl)("the worker's checkout and Vault token", () => {
 		await w.processNext();
 		expect(calls()).toEqual([
 			"fleet connection list --json",
-			"fleet connection app show --json",
+			"fleet connection domains --json",
 			"fleet status --json",
 			"sync",
 			"fleet run site-1",

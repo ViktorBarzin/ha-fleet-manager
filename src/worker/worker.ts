@@ -4,10 +4,10 @@
  * own patterns, runs the matching `homelab fleet` command and stores what it
  * printed. Every 10 minutes, at start and after each command that touches a
  * Box or the Site list, it polls `homelab fleet status --json` into
- * site_status and tells Slack what changed. After each Connection command,
- * and at start, it caches `homelab fleet connection list --json` and
- * `connection app show --json`. A Request's secrets are erased from its row
- * when it ends, however it ends.
+ * site_status and tells Slack what changed. At start, on every status poll
+ * and after each Connection command it caches `homelab fleet connection
+ * list --json` and `connection domains --json`. A Request's secrets are
+ * erased from its row when it ends, however it ends.
  *
  * Before each Request it brings the infra checkout to the newest commit
  * (syncCheckout), and each CLI run gets its own Vault token (vaultToken).
@@ -19,7 +19,7 @@ import { type FleetRequest, parseRequest } from "#/lib/fleet";
 import type { RequestRow } from "#/server/db/schema.server";
 import type { Db } from "#/server/db.server";
 import {
-	cloudflareAppInvocation,
+	connectionDomainsInvocation,
 	connectionListInvocation,
 	invocationFor,
 	statusInvocation,
@@ -28,11 +28,11 @@ import { type CliResult, runCli } from "./cli";
 import { claimNext, failOrphans, finishRequest } from "./queue";
 import { postSlack, type SlackDeps, statusMessage } from "./slack";
 import {
-	parseCloudflareAppOutput,
 	parseConnectionOutput,
+	parseDomainsOutput,
 	parseStatusOutput,
-	storeCloudflareApp,
 	storeConnections,
+	storeDomains,
 	storeStatus,
 } from "./status";
 import type { VaultToken } from "./vault";
@@ -62,10 +62,7 @@ export interface WorkerConfig {
 	log?: Logger;
 }
 
-/**
- * These touch a Box or the Site list, so the status poll follows them. A
- * connect only lists the domains its sign-in sees; Use domain does the rest.
- */
+/** These touch a Box or the Site list, so the status poll follows them. */
 const POLL_AFTER = new Set([
 	"run",
 	"rotate",
@@ -160,7 +157,7 @@ export function createWorker(config: WorkerConfig) {
 	/** Both Connection caches; one failing does not stop the other. */
 	async function refreshConnections(): Promise<void> {
 		await refreshConnectionList();
-		await refreshCloudflareApp();
+		await refreshDomains();
 	}
 
 	async function refreshConnectionList(): Promise<void> {
@@ -180,21 +177,28 @@ export function createWorker(config: WorkerConfig) {
 		await storeConnections(config.db, parsed.connections, new Date());
 	}
 
-	async function refreshCloudflareApp(): Promise<void> {
+	/** A failure keeps the domains stored before. */
+	async function refreshDomains(): Promise<void> {
 		const result = await cli(
-			cloudflareAppInvocation(config.bin),
+			connectionDomainsInvocation(config.bin),
 			STATUS_TIMEOUT_MS,
 		);
-		const parsed =
-			result.code === 0 ? parseCloudflareAppOutput(result.stdout) : null;
+		const parsed = result.code === 0 ? parseDomainsOutput(result.stdout) : null;
 		if (!parsed?.ok) {
-			log.warning("cloudflare app show failed", {
+			log.warning("connection domains failed", {
 				code: result.code,
 				output: result.output.slice(-2000),
 			});
 			return;
 		}
-		await storeCloudflareApp(config.db, parsed.clientId, new Date());
+		if (parsed.rejected > 0)
+			log.warning(
+				"connection domains: elements in the wrong shape were dropped",
+				{
+					rejected: parsed.rejected,
+				},
+			);
+		await storeDomains(config.db, parsed.domains, new Date());
 	}
 
 	/** Run the Request's command; false when it never started. */

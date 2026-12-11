@@ -1,37 +1,32 @@
 #!/bin/sh
 # A stand-in for the `homelab` binary in the worker tests (worker.test.ts).
 # Each call appends its arguments as one line to $FAKE_LOG; `connection save`
-# and `connection connect` append what they read on stdin to $FAKE_STDIN. Answers:
+# appends what it reads on stdin to $FAKE_STDIN. Answers:
 #   fleet status --json               prints $FAKE_STATUS (a file)
 #   fleet connection list --json      prints $FAKE_CONNECTIONS (a file)
-#   fleet connection app show --json  prints $FAKE_APP (a file)
+#   fleet connection domains --json   prints $FAKE_DOMAINS (a file)
 #   a verb named in $FAKE_FAIL    fails with a reason on stderr, exit 1
 #   a verb named in $FAKE_SLOW    takes $FAKE_SLEEP seconds first
-#   anything else                 a line on stdout and one on stderr, exit 0;
-#                                 `connection connect` then prints
-#                                 `domains: $FAKE_DOMAINS` last, as the CLI does
+#   anything else                 a line on stdout and one on stderr, exit 0
 # With $FAKE_TOKENS set, each call also appends its VAULT_TOKEN to that file.
 printf '%s\n' "$*" >> "$FAKE_LOG"
 [ -n "$FAKE_TOKENS" ] && printf '%s\n' "${VAULT_TOKEN:-none}" >> "$FAKE_TOKENS"
-case "$2 $3 $4" in
-  "status --json "*) cat "$FAKE_STATUS"; exit 0 ;;
-  "connection list --json") cat "$FAKE_CONNECTIONS"; exit 0 ;;
-  "connection app show") [ "$5" = --json ] && { cat "$FAKE_APP"; exit 0; } ;;
-esac
 verb=$2
 [ "$2" = tunnel ] && verb=$3
 [ "$2" = connection ] && verb=$3
-case "$2 $3" in
-  "connection save"|"connection connect") cat >> "$FAKE_STDIN" ;;
-esac
-if [ -n "$FAKE_SLOW" ] && [ "$verb" = "$FAKE_SLOW" ]; then
-  sleep "$FAKE_SLEEP"
-fi
 if [ -n "$FAKE_FAIL" ] && [ "$verb" = "$FAKE_FAIL" ]; then
   echo "homelab fleet: $verb failed on purpose" >&2
   exit 1
 fi
+case "$2 $3 $4" in
+  "status --json "*) cat "$FAKE_STATUS"; exit 0 ;;
+  "connection list --json") cat "$FAKE_CONNECTIONS"; exit 0 ;;
+  "connection domains --json") cat "$FAKE_DOMAINS"; exit 0 ;;
+esac
+[ "$2 $3" = "connection save" ] && cat >> "$FAKE_STDIN"
+if [ -n "$FAKE_SLOW" ] && [ "$verb" = "$FAKE_SLOW" ]; then
+  sleep "$FAKE_SLEEP"
+fi
 echo "did $*"
 echo "homelab fleet: progress" >&2
-[ "$2 $3" = "connection connect" ] && echo "domains: ${FAKE_DOMAINS:-example.com example.org}"
 exit 0

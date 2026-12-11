@@ -4,18 +4,16 @@
  * migrations to drizzle/. Migrations are additive (expand, then contract in
  * a later release), so the previous image stays a working rollback.
  *
- * The web app writes only `requests` (queued rows), `reveals`,
- * `planned_sites` and `cloudflare_sign_ins`. The worker claims and finishes
- * `requests` and owns `site_status`, `connections` and `cloudflare_app`, its
- * caches of `homelab fleet status --json`, `connection list --json` and
- * `connection app show --json`; a status poll deletes the plan of every
- * Site it returns.
+ * The web app writes only `requests` (queued rows), `reveals` and
+ * `planned_sites`. The worker claims and finishes `requests` and owns
+ * `site_status`, `connections` and `cloudflare_domains`, its caches of
+ * `homelab fleet status --json`, `connection list --json` and `connection
+ * domains --json`; a status poll deletes the plan of every Site it returns.
  */
 import {
 	bigserial,
 	customType,
 	index,
-	integer,
 	pgTable,
 	text,
 	timestamp,
@@ -47,7 +45,7 @@ export const requests = pgTable(
 	"requests",
 	{
 		id: bigserial("id", { mode: "number" }).primaryKey(),
-		/** A RequestKind (src/lib/fleet.ts), e.g. enroll, move or connect. */
+		/** A RequestKind (src/lib/fleet.ts), e.g. enroll, move or use-domain. */
 		kind: text("kind").notNull(),
 		/** The Site; null for every Site (run, move) or none (connections). */
 		slug: text("slug"),
@@ -108,28 +106,17 @@ export const plannedSites = pgTable("planned_sites", {
 });
 
 /**
- * The fleet's Cloudflare OAuth app, from `homelab fleet connection app show
- * --json`: one row, id 1. The secret stays in Vault; only the ID is here.
+ * The domains the fleet's Cloudflare login sees, from `homelab fleet
+ * connection domains --json`. The worker replaces every row in one
+ * transaction on each refresh.
  */
-export const cloudflareApp = pgTable("cloudflare_app", {
-	id: integer("id").primaryKey(),
-	/** Null until a Fleet admin saves the app. */
-	clientId: text("client_id"),
-	polledAt: at("polled_at").notNull(),
-});
-
-/**
- * A Sign in with Cloudflare that has not come back yet. The callback takes
- * its row once, for the same Fleet admin, within 10 minutes.
- */
-export const cloudflareSignIns = pgTable("cloudflare_sign_ins", {
-	/** The OAuth state: 32 random bytes, base64url. */
-	state: text("state").primaryKey(),
-	/** The PKCE verifier: 32 random bytes, base64url. */
-	codeVerifier: text("code_verifier").notNull(),
-	/** The Fleet admin's username. */
-	who: text("who").notNull(),
-	createdAt: at("created_at").defaultNow().notNull(),
+export const cloudflareDomains = pgTable("cloudflare_domains", {
+	domain: text("domain").primaryKey(),
+	/** Cloudflare's zone status; only `active` can be used. */
+	status: text("status").notNull(),
+	accountId: text("account_id").notNull(),
+	zoneId: text("zone_id").notNull(),
+	refreshedAt: at("refreshed_at").notNull(),
 });
 
 export type RequestRow = typeof requests.$inferSelect;

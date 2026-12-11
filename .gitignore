@@ -9,6 +9,7 @@ dist
 .output
 .vinxi
 test-results
+.shots
 playwright-report
 .readme-check
 

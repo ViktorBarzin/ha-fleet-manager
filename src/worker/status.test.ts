@@ -7,20 +7,20 @@ import {
 	test,
 } from "bun:test";
 
-import type { ConnectionView, SiteStatus } from "#/lib/fleet";
+import type { CloudflareDomain, ConnectionView, SiteStatus } from "#/lib/fleet";
 import {
-	cloudflareApp,
+	cloudflareDomains,
 	connections,
 	plannedSites,
 	siteStatus,
 } from "#/server/db/schema.server";
 import { adminUrl, testDb } from "#/test/db";
 import {
-	parseCloudflareAppOutput,
 	parseConnectionOutput,
+	parseDomainsOutput,
 	parseStatusOutput,
-	storeCloudflareApp,
 	storeConnections,
+	storeDomains,
 	storeStatus,
 } from "./status";
 
@@ -90,18 +90,54 @@ test("parseConnectionOutput keeps only well-formed slots", () => {
 	expect(parseConnectionOutput("oops").ok).toBe(false);
 });
 
-test("parseCloudflareAppOutput takes the saved client ID or none", () => {
-	expect(parseCloudflareAppOutput('{"client_id": "client-1"}')).toEqual({
-		ok: true,
-		clientId: "client-1",
+const pending: CloudflareDomain = {
+	domain: "ranina.example",
+	status: "pending",
+	account_id: ID,
+	zone_id: ID,
+};
+const active: CloudflareDomain = {
+	...pending,
+	domain: "example.com",
+	status: "active",
+};
+
+describe("parseDomainsOutput", () => {
+	test("takes the CLI's JSON array", () => {
+		expect(parseDomainsOutput(JSON.stringify([active, pending]))).toEqual({
+			ok: true,
+			domains: [active, pending],
+			rejected: 0,
+		});
+		expect(parseDomainsOutput("[]")).toEqual({
+			ok: true,
+			domains: [],
+			rejected: 0,
+		});
 	});
-	expect(parseCloudflareAppOutput('{"client_id": null}')).toEqual({
-		ok: true,
-		clientId: null,
+
+	test("drops an element in the wrong shape, or a repeated domain, and counts it", () => {
+		const out = JSON.stringify([
+			active,
+			{ ...pending, domain: "<script>" },
+			{ ...active, status: "pending" },
+			{ ...pending, zone_id: "x" },
+			pending,
+		]);
+		expect(parseDomainsOutput(out)).toEqual({
+			ok: true,
+			domains: [active, pending],
+			rejected: 3,
+		});
 	});
-	expect(parseCloudflareAppOutput('{"client_id": "a b"}').ok).toBe(false);
-	expect(parseCloudflareAppOutput("[]").ok).toBe(false);
-	expect(parseCloudflareAppOutput("oops").ok).toBe(false);
+
+	test.each([
+		["not JSON", "oops"],
+		["an object", '{"domains": []}'],
+		["nothing", ""],
+	])("fails on %s", (_name, out) => {
+		expect(parseDomainsOutput(out).ok).toBe(false);
+	});
 });
 
 let t: Awaited<ReturnType<typeof testDb>>;
@@ -116,7 +152,7 @@ beforeEach(async () => {
 	await t.db.delete(siteStatus);
 	await t.db.delete(connections);
 	await t.db.delete(plannedSites);
-	await t.db.delete(cloudflareApp);
+	await t.db.delete(cloudflareDomains);
 });
 
 describe.skipIf(!adminUrl)("storeStatus", () => {
@@ -220,15 +256,17 @@ describe.skipIf(!adminUrl)("storeConnections", () => {
 	});
 });
 
-describe.skipIf(!adminUrl)("storeCloudflareApp", () => {
-	test("keeps one row with the newest client ID", async () => {
+describe.skipIf(!adminUrl)("storeDomains", () => {
+	test("replaces every row, with the time it was read", async () => {
 		const t0 = new Date("2026-12-09T10:00:00Z");
 		const t1 = new Date("2026-12-09T10:10:00Z");
-		await storeCloudflareApp(t.db, null, t0);
-		await storeCloudflareApp(t.db, "client-1", t1);
-		const rows = await t.db.select().from(cloudflareApp);
-		expect(rows.map((r) => [r.clientId, r.polledAt])).toEqual([
-			["client-1", t1],
+		await storeDomains(t.db, [active, pending], t0);
+		await storeDomains(t.db, [{ ...pending, status: "active" }], t1);
+		const rows = await t.db.select().from(cloudflareDomains);
+		expect(rows.map((r) => [r.domain, r.status, r.refreshedAt])).toEqual([
+			["ranina.example", "active", t1],
 		]);
+		await storeDomains(t.db, [], t1);
+		expect(await t.db.select().from(cloudflareDomains)).toEqual([]);
 	});
 });

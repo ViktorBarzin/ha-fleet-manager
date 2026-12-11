@@ -188,17 +188,6 @@ export function cloudAuthConfig(): CloudAuthConfig {
 	};
 }
 
-/**
- * The origin people open the app at: CLOUD_PUBLIC_URL on Cloud, else the
- * first PUBLIC_ORIGINS entry (Better Auth's baseURL). Null when neither is
- * set. Never the request's Host header, which the caller chooses.
- */
-export function publicOrigin(): string | null {
-	const cloud = cloudSettings();
-	const url = cloud ? cloud.publicUrl : (list("PUBLIC_ORIGINS")[0] ?? null);
-	return url === null ? null : new URL(url).origin;
-}
-
 export function metricsPort(): number | null {
 	return parseMetricsPort(runtimeEnv.METRICS_PORT);
 }

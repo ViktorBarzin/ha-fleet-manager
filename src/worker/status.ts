@@ -1,23 +1,23 @@
 /**
  * The worker's caches: `homelab fleet status --json` into site_status,
  * `homelab fleet connection list --json` into connections and `connection
- * app show --json` into cloudflare_app. Every element
- * is checked against the contract's shape first; one in any other shape is
- * dropped, so text a Box made up never reaches a page or Slack.
+ * domains --json` into cloudflare_domains. Every element is checked against
+ * the contract's shape first; one in any other shape is dropped, so text a
+ * Box made up never reaches a page or Slack.
  */
 import { inArray, notInArray } from "drizzle-orm";
-import { z } from "zod";
 
 import {
-	CLIENT_ID_RE,
+	type CloudflareDomain,
 	type ConnectionView,
+	cloudflareDomain,
 	connectionView,
 	type SiteStatus,
 	siteStatus as siteStatusShape,
 } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import {
-	cloudflareApp,
+	cloudflareDomains,
 	connections,
 	plannedSites,
 	siteStatus,
@@ -70,25 +70,29 @@ export function parseConnectionOutput(stdout: string): ConnectionParse {
 	return { ok: true, connections: list };
 }
 
-const appShow = z.object({
-	client_id: z.string().regex(CLIENT_ID_RE).nullable(),
-});
-
-export type CloudflareAppParse =
-	| { ok: true; clientId: string | null }
+export type DomainsParse =
+	| { ok: true; domains: CloudflareDomain[]; rejected: number }
 	| { ok: false; reason: string };
 
-export function parseCloudflareAppOutput(stdout: string): CloudflareAppParse {
-	let value: unknown;
-	try {
-		value = JSON.parse(stdout);
-	} catch {
-		return { ok: false, reason: "app show --json did not print JSON" };
+/** The domains the fleet's Cloudflare login sees; a duplicate keeps its first entry. */
+export function parseDomainsOutput(stdout: string): DomainsParse {
+	const items = parseArray(stdout);
+	if (items === null)
+		return {
+			ok: false,
+			reason: "connection domains --json did not print a JSON array",
+		};
+	const byDomain = new Map<string, CloudflareDomain>();
+	for (const item of items) {
+		const parsed = cloudflareDomain.safeParse(item);
+		if (parsed.success && !byDomain.has(parsed.data.domain))
+			byDomain.set(parsed.data.domain, parsed.data);
 	}
-	const parsed = appShow.safeParse(value);
-	return parsed.success
-		? { ok: true, clientId: parsed.data.client_id }
-		: { ok: false, reason: "app show --json printed another shape" };
+	return {
+		ok: true,
+		domains: [...byDomain.values()],
+		rejected: items.length - byDomain.size,
+	};
 }
 
 export interface SiteChange {
@@ -167,20 +171,24 @@ export async function storeConnections(
 	});
 }
 
-/** The one cloudflare_app row; the Connections page refetches. */
-export async function storeCloudflareApp(
+/** Replace every cloudflare_domains row in one transaction; the Connections page refetches. */
+export async function storeDomains(
 	db: Db,
-	clientId: string | null,
+	list: CloudflareDomain[],
 	now: Date,
 ): Promise<void> {
 	await db.transaction(async (tx) => {
-		await tx
-			.insert(cloudflareApp)
-			.values({ id: 1, clientId, polledAt: now })
-			.onConflictDoUpdate({
-				target: cloudflareApp.id,
-				set: { clientId, polledAt: now },
-			});
-		await invalidate(tx, [fleetKeys.connections]);
+		await tx.delete(cloudflareDomains);
+		if (list.length > 0)
+			await tx.insert(cloudflareDomains).values(
+				list.map((item) => ({
+					domain: item.domain,
+					status: item.status,
+					accountId: item.account_id,
+					zoneId: item.zone_id,
+					refreshedAt: now,
+				})),
+			);
+		await invalidate(tx, [fleetKeys.domains]);
 	});
 }

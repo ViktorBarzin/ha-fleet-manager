@@ -90,3 +90,13 @@ export interface StoredRequest {
 export async function storedRequests(): Promise<StoredRequest[]> {
 	return ((await call("/requests")) as { requests: StoredRequest[] }).requests;
 }
+
+/**
+ * A full-page screenshot to $E2E_SHOTS/<name>.png when E2E_SHOTS names a
+ * folder (e.g. `.shots`, git-ignored, kept across runs unlike test-results).
+ */
+export async function shot(page: Page, name: string): Promise<void> {
+	const dir = process.env.E2E_SHOTS;
+	if (dir)
+		await page.screenshot({ path: `${dir}/${name}.png`, fullPage: true });
+}
