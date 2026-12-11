@@ -167,32 +167,22 @@ const control = Bun.serve({
 				on conflict (slug) do update set payload = excluded.payload`;
 			return Response.json({ ok: true });
 		}
-		if (pathname === "/connection") {
-			const payload = body.payload as Record<string, unknown>;
-			await database.client`insert into connections (slot, payload, polled_at)
-				values (${String(payload.slot)}, ${payload}, now())
-				on conflict (slot) do update set payload = excluded.payload`;
-			return Response.json({ ok: true });
-		}
 		if (pathname === "/domains") {
-			// The worker storing `connection domains --json`, and telling the pages.
-			const list = body.domains as {
-				domain: string;
-				status: string;
-				account_id: string;
-				zone_id: string;
-			}[];
+			// The worker storing `domain list --json`, and telling the pages.
 			await database.client.begin(async (tx) => {
-				await tx`delete from cloudflare_domains`;
-				for (const d of list)
-					await tx`insert into cloudflare_domains (domain, status, account_id, zone_id, refreshed_at)
-						values (${d.domain}, ${d.status}, ${d.account_id}, ${d.zone_id}, now())`;
+				await tx`insert into domain_list (id, payload, refreshed_at)
+					values (1, ${body.list as Record<string, unknown>}, now())
+					on conflict (id) do update set payload = excluded.payload, refreshed_at = excluded.refreshed_at`;
 				const payload = JSON.stringify({
 					to: null,
 					event: { type: "invalidate", keys: [["domains"]], source: null },
 				});
 				await tx`select pg_notify(${app.realtimeChannel}, ${payload})`;
 			});
+			return Response.json({ ok: true });
+		}
+		if (pathname === "/reset-requests") {
+			await database.client`delete from requests`;
 			return Response.json({ ok: true });
 		}
 		if (pathname === "/silent-request") {
@@ -211,7 +201,7 @@ const control = Bun.serve({
 		}
 		if (pathname === "/plans") {
 			const rows =
-				await database.client`select slug, service_tag from planned_sites order by slug`;
+				await database.client`select slug, service_tag, domain, host_prefix from planned_sites order by slug`;
 			return Response.json({ plans: rows });
 		}
 		if (pathname === "/reset") {
@@ -219,9 +209,8 @@ const control = Bun.serve({
 			await database.client`delete from planned_sites`;
 			await database.client`delete from requests`;
 			await database.client`delete from site_status`;
-			await database.client`delete from connections`;
 			await database.client`delete from reveals`;
-			await database.client`delete from cloudflare_domains`;
+			await database.client`delete from domain_list`;
 			return Response.json({ ok: true });
 		}
 		if (pathname === "/reveals") {

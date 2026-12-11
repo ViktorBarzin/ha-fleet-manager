@@ -1,24 +1,22 @@
 /**
- * The worker's caches: `homelab fleet status --json` into site_status,
- * `homelab fleet connection list --json` into connections and `connection
- * domains --json` into cloudflare_domains. Every element is checked against
- * the contract's shape first; one in any other shape is dropped, so text a
- * Box made up never reaches a page or Slack.
+ * The worker's caches: `homelab fleet status --json` into site_status and
+ * `homelab fleet domain list --json` into domain_list. Every element is
+ * checked against the contract's shape first; one in any other shape is
+ * dropped, so text a Box made up never reaches a page or Slack.
  */
 import { inArray, notInArray } from "drizzle-orm";
 
 import {
 	type CloudflareDomain,
-	type ConnectionView,
 	cloudflareDomain,
-	connectionView,
+	type DomainList,
+	fleetDefault,
 	type SiteStatus,
 	siteStatus as siteStatusShape,
 } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import {
-	cloudflareDomains,
-	connections,
+	domainList,
 	plannedSites,
 	siteStatus,
 } from "#/server/db/schema.server";
@@ -51,47 +49,54 @@ export function parseStatusOutput(stdout: string): StatusParse {
 	return { ok: true, sites, rejected: items.length - sites.length };
 }
 
-export type ConnectionParse =
-	| { ok: true; connections: ConnectionView[] }
+export type DomainListParse =
+	| { ok: true; list: DomainList; rejected: number }
 	| { ok: false; reason: string };
 
-export function parseConnectionOutput(stdout: string): ConnectionParse {
-	const items = parseArray(stdout);
-	if (items === null)
-		return {
-			ok: false,
-			reason: "connection list --json did not print a JSON array",
-		};
-	const list: ConnectionView[] = [];
-	for (const item of items) {
-		const parsed = connectionView.safeParse(item);
-		if (parsed.success) list.push(parsed.data);
+/**
+ * `domain list --json`: the fleet default (or null) and the domains the
+ * fleet's Cloudflare key sees. A default in the wrong shape fails the whole
+ * read; an available domain in the wrong shape, or a repeated one, is
+ * dropped and counted. The rest is sorted by domain.
+ */
+export function parseDomainListOutput(stdout: string): DomainListParse {
+	let value: unknown;
+	try {
+		value = JSON.parse(stdout);
+	} catch {
+		return { ok: false, reason: "domain list --json did not print JSON" };
 	}
-	return { ok: true, connections: list };
-}
-
-export type DomainsParse =
-	| { ok: true; domains: CloudflareDomain[]; rejected: number }
-	| { ok: false; reason: string };
-
-/** The domains the fleet's Cloudflare login sees; a duplicate keeps its first entry. */
-export function parseDomainsOutput(stdout: string): DomainsParse {
-	const items = parseArray(stdout);
-	if (items === null)
+	if (typeof value !== "object" || value === null || Array.isArray(value))
+		return { ok: false, reason: "domain list --json did not print an object" };
+	const { default: rawDefault, available } = value as Record<string, unknown>;
+	const parsedDefault =
+		rawDefault === null ? null : fleetDefault.safeParse(rawDefault);
+	if (parsedDefault !== null && !parsedDefault.success)
 		return {
 			ok: false,
-			reason: "connection domains --json did not print a JSON array",
+			reason:
+				"domain list --json printed no default, or one in the wrong shape",
+		};
+	if (!Array.isArray(available))
+		return {
+			ok: false,
+			reason: "domain list --json printed no available list",
 		};
 	const byDomain = new Map<string, CloudflareDomain>();
-	for (const item of items) {
+	for (const item of available) {
 		const parsed = cloudflareDomain.safeParse(item);
 		if (parsed.success && !byDomain.has(parsed.data.domain))
 			byDomain.set(parsed.data.domain, parsed.data);
 	}
 	return {
 		ok: true,
-		domains: [...byDomain.values()],
-		rejected: items.length - byDomain.size,
+		list: {
+			default: parsedDefault === null ? null : parsedDefault.data,
+			available: [...byDomain.values()].sort((a, b) =>
+				a.domain < b.domain ? -1 : a.domain > b.domain ? 1 : 0,
+			),
+		},
+		rejected: available.length - byDomain.size,
 	};
 }
 
@@ -156,39 +161,20 @@ export async function storeStatus(
 	});
 }
 
-export async function storeConnections(
+/** Replace the cached domain list; the pages that show it refetch. */
+export async function storeDomainList(
 	db: Db,
-	list: ConnectionView[],
+	list: DomainList,
 	now: Date,
 ): Promise<void> {
 	await db.transaction(async (tx) => {
-		await tx.delete(connections);
-		for (const item of list)
-			await tx
-				.insert(connections)
-				.values({ slot: item.slot, payload: item, polledAt: now });
-		await invalidate(tx, [fleetKeys.connections]);
-	});
-}
-
-/** Replace every cloudflare_domains row in one transaction; the Connections page refetches. */
-export async function storeDomains(
-	db: Db,
-	list: CloudflareDomain[],
-	now: Date,
-): Promise<void> {
-	await db.transaction(async (tx) => {
-		await tx.delete(cloudflareDomains);
-		if (list.length > 0)
-			await tx.insert(cloudflareDomains).values(
-				list.map((item) => ({
-					domain: item.domain,
-					status: item.status,
-					accountId: item.account_id,
-					zoneId: item.zone_id,
-					refreshedAt: now,
-				})),
-			);
+		await tx
+			.insert(domainList)
+			.values({ id: 1, payload: list, refreshedAt: now })
+			.onConflictDoUpdate({
+				target: domainList.id,
+				set: { payload: list, refreshedAt: now },
+			});
 		await invalidate(tx, [fleetKeys.domains]);
 	});
 }

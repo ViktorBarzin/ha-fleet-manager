@@ -171,7 +171,7 @@ function FleetPage() {
 									<th className="px-3 py-2 font-medium">Site</th>
 									<th className="px-3 py-2 font-medium">Stage</th>
 									<th className="px-3 py-2 font-medium">Service tag</th>
-									<th className="px-3 py-2 font-medium">Connection</th>
+									<th className="px-3 py-2 font-medium">Domain</th>
 									<th className="px-3 py-2 font-medium">VPN</th>
 									<th className="px-3 py-2 font-medium">Last Run</th>
 									<th className="px-3 py-2 font-medium">Release, HA</th>
@@ -238,11 +238,18 @@ function FleetPage() {
 	);
 }
 
-/** Connection, VPN, last Run, Release and HA version of a Site in the fleet. */
+/** Domain, VPN, last Run, Release and HA version of a Site in the fleet. */
 function StatusCells({ status }: { status: SiteStatus }) {
 	return (
 		<>
-			<td className="px-3 py-2">{status.connection}</td>
+			<td className="px-3 py-2">
+				<div className="flex flex-col gap-0.5">
+					<span>{status.domain}</span>
+					{status.follows_default ? null : (
+						<span className="text-xs text-muted-foreground">own domain</span>
+					)}
+				</div>
+			</td>
 			<td className="px-3 py-2">
 				<div className="flex flex-col gap-0.5">
 					<Online online={status.online} />

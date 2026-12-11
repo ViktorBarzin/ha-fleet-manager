@@ -7,20 +7,17 @@ import {
 	test,
 } from "bun:test";
 
-import type { CloudflareDomain, ConnectionView, SiteStatus } from "#/lib/fleet";
+import type { CloudflareDomain, FleetDefault, SiteStatus } from "#/lib/fleet";
 import {
-	cloudflareDomains,
-	connections,
+	domainList,
 	plannedSites,
 	siteStatus,
 } from "#/server/db/schema.server";
 import { adminUrl, testDb } from "#/test/db";
 import {
-	parseConnectionOutput,
-	parseDomainsOutput,
+	parseDomainListOutput,
 	parseStatusOutput,
-	storeConnections,
-	storeDomains,
+	storeDomainList,
 	storeStatus,
 } from "./status";
 
@@ -33,7 +30,9 @@ function site(slug: string, over: Partial<SiteStatus> = {}): SiteStatus {
 		slug,
 		serial: "ABC1234",
 		hostname: `fleet-${slug}.example.com`,
-		connection: "example.com",
+		domain: "example.com",
+		host_prefix: "fleet-",
+		follows_default: true,
 		online: true,
 		last_seen: "2026-12-09T10:00:00Z",
 		run: {
@@ -76,20 +75,6 @@ describe("parseStatusOutput", () => {
 	});
 });
 
-test("parseConnectionOutput keeps only well-formed slots", () => {
-	const good: ConnectionView = {
-		slot: "a",
-		state: "current",
-		domain: "example.com",
-		host_prefix: "fleet-",
-		account_id: ID,
-		zone_id: ID,
-	};
-	const out = JSON.stringify([good, { slot: "c" }]);
-	expect(parseConnectionOutput(out)).toEqual({ ok: true, connections: [good] });
-	expect(parseConnectionOutput("oops").ok).toBe(false);
-});
-
 const pending: CloudflareDomain = {
 	domain: "ranina.example",
 	status: "pending",
@@ -101,42 +86,66 @@ const active: CloudflareDomain = {
 	domain: "example.com",
 	status: "active",
 };
+const fleetDefault: FleetDefault = {
+	domain: "example.com",
+	host_prefix: "fleet-",
+	account_id: ID,
+	zone_id: ID,
+};
 
-describe("parseDomainsOutput", () => {
-	test("takes the CLI's JSON array", () => {
-		expect(parseDomainsOutput(JSON.stringify([active, pending]))).toEqual({
+describe("parseDomainListOutput", () => {
+	test("takes the CLI's object, with or without a default", () => {
+		const out = JSON.stringify({
+			default: fleetDefault,
+			available: [active, pending],
+		});
+		expect(parseDomainListOutput(out)).toEqual({
 			ok: true,
-			domains: [active, pending],
+			list: { default: fleetDefault, available: [active, pending] },
 			rejected: 0,
 		});
-		expect(parseDomainsOutput("[]")).toEqual({
-			ok: true,
-			domains: [],
-			rejected: 0,
-		});
+		expect(parseDomainListOutput('{"default": null, "available": []}')).toEqual(
+			{
+				ok: true,
+				list: { default: null, available: [] },
+				rejected: 0,
+			},
+		);
 	});
 
-	test("drops an element in the wrong shape, or a repeated domain, and counts it", () => {
-		const out = JSON.stringify([
-			active,
-			{ ...pending, domain: "<script>" },
-			{ ...active, status: "pending" },
-			{ ...pending, zone_id: "x" },
-			pending,
-		]);
-		expect(parseDomainsOutput(out)).toEqual({
+	test("drops an available domain in the wrong shape, or a repeated one, counts them and sorts the rest", () => {
+		const out = JSON.stringify({
+			default: null,
+			available: [
+				pending,
+				{ ...pending, domain: "<script>" },
+				active,
+				{ ...active, status: "pending" },
+				{ ...pending, zone_id: "x" },
+			],
+		});
+		expect(parseDomainListOutput(out)).toEqual({
 			ok: true,
-			domains: [active, pending],
+			list: { default: null, available: [active, pending] },
 			rejected: 3,
 		});
 	});
 
 	test.each([
 		["not JSON", "oops"],
-		["an object", '{"domains": []}'],
 		["nothing", ""],
+		["the old array", JSON.stringify([active])],
+		["no default", JSON.stringify({ available: [] })],
+		[
+			"a default in the wrong shape",
+			JSON.stringify({
+				default: { ...fleetDefault, host_prefix: "-x" },
+				available: [],
+			}),
+		],
+		["no available list", JSON.stringify({ default: null })],
 	])("fails on %s", (_name, out) => {
-		expect(parseDomainsOutput(out).ok).toBe(false);
+		expect(parseDomainListOutput(out).ok).toBe(false);
 	});
 });
 
@@ -150,9 +159,8 @@ afterAll(async () => {
 beforeEach(async () => {
 	if (!adminUrl) return;
 	await t.db.delete(siteStatus);
-	await t.db.delete(connections);
 	await t.db.delete(plannedSites);
-	await t.db.delete(cloudflareDomains);
+	await t.db.delete(domainList);
 });
 
 describe.skipIf(!adminUrl)("storeStatus", () => {
@@ -231,42 +239,22 @@ describe.skipIf(!adminUrl)("storeStatus", () => {
 	});
 });
 
-describe.skipIf(!adminUrl)("storeConnections", () => {
-	test("replaces the cached list", async () => {
-		const now = new Date("2026-12-09T10:00:00Z");
-		const a: ConnectionView = {
-			slot: "a",
-			state: "current",
-			domain: "example.com",
-			host_prefix: "",
-			account_id: ID,
-			zone_id: ID,
-		};
-		const b: ConnectionView = { ...a, slot: "b", state: "empty", domain: "" };
-		await storeConnections(t.db, [a, b], now);
-		await storeConnections(
-			t.db,
-			[{ ...b, state: "next", domain: "example.org" }],
-			now,
-		);
-		const rows = await t.db.select().from(connections);
-		expect(rows.map((r) => r.payload)).toEqual([
-			{ ...b, state: "next", domain: "example.org" },
-		]);
-	});
-});
-
-describe.skipIf(!adminUrl)("storeDomains", () => {
-	test("replaces every row, with the time it was read", async () => {
+describe.skipIf(!adminUrl)("storeDomainList", () => {
+	test("replaces the one row, with the time it was read", async () => {
 		const t0 = new Date("2026-12-09T10:00:00Z");
 		const t1 = new Date("2026-12-09T10:10:00Z");
-		await storeDomains(t.db, [active, pending], t0);
-		await storeDomains(t.db, [{ ...pending, status: "active" }], t1);
-		const rows = await t.db.select().from(cloudflareDomains);
-		expect(rows.map((r) => [r.domain, r.status, r.refreshedAt])).toEqual([
-			["ranina.example", "active", t1],
+		await storeDomainList(
+			t.db,
+			{ default: null, available: [active, pending] },
+			t0,
+		);
+		const next = {
+			default: fleetDefault,
+			available: [active, { ...pending, status: "active" }],
+		};
+		await storeDomainList(t.db, next, t1);
+		expect(await t.db.select().from(domainList)).toEqual([
+			{ id: 1, payload: next, refreshedAt: t1 },
 		]);
-		await storeDomains(t.db, [], t1);
-		expect(await t.db.select().from(cloudflareDomains)).toEqual([]);
 	});
 });

@@ -81,33 +81,10 @@ describe.skipIf(!adminUrl)("the Request queue", () => {
 		expect(row?.finishedAt).toBeInstanceOf(Date);
 	});
 
-	test.each([
-		[
-			"save-connection",
-			{ domain: "example.com", api_token: "secret-token-value-0123456789" },
-			{ domain: "example.com" },
-		],
-		[
-			"save-cloudflare-app",
-			{ client_id: "client-1", client_secret: "secret-0123456789" },
-			{ client_id: "client-1" },
-		],
-		[
-			"connect",
-			{
-				code: "code-0123",
-				code_verifier: "verifier-0123",
-				redirect_uri: "https://fleet.example/connections/callback",
-				host_prefix: "",
-			},
-			{
-				redirect_uri: "https://fleet.example/connections/callback",
-				host_prefix: "",
-			},
-		],
-	])("a finished %s keeps its fields but loses its secrets, done or failed", async (kind, args, kept) => {
+	test("a finished Request keeps its arguments, done or failed", async () => {
+		const args = { domain: "example.com", host_prefix: "" };
 		for (const ok of [true, false]) {
-			const id = (await queue(kind, null, args)).id;
+			const id = (await queue("site-domain", "site-1", args)).id;
 			const claimed = await claimNext(t.db);
 			if (claimed?.id !== id) throw new Error("nothing claimed");
 			await finishRequest(t.db, id, { ok, output: "out" });
@@ -115,15 +92,14 @@ describe.skipIf(!adminUrl)("the Request queue", () => {
 				.select()
 				.from(requests)
 				.where(eq(requests.id, id));
-			expect(row?.args).toEqual(kept);
+			expect(row?.args).toEqual(args);
 			expect(row?.state).toBe(ok ? "done" : "failed");
 		}
 	});
 
-	test("Requests a crashed worker left running fail with 'worker restarted' and lose their secrets", async () => {
-		await queue("connect", null, {
-			code: "code-0123",
-			code_verifier: "verifier-0123",
+	test("Requests a crashed worker left running fail with 'worker restarted'", async () => {
+		await queue("default-domain", null, {
+			domain: "example.com",
 			host_prefix: "",
 		});
 		await queue("rotate");
@@ -135,7 +111,7 @@ describe.skipIf(!adminUrl)("the Request queue", () => {
 			["failed", "worker restarted"],
 			["queued", ""],
 		]);
-		expect(rows[0]?.args).toEqual({ host_prefix: "" });
+		expect(rows[0]?.args).toEqual({ domain: "example.com", host_prefix: "" });
 		expect(rows[0]?.finishedAt).toBeInstanceOf(Date);
 	});
 });

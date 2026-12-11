@@ -5,9 +5,8 @@
  * printed. Every 10 minutes, at start and after each command that touches a
  * Box or the Site list, it polls `homelab fleet status --json` into
  * site_status and tells Slack what changed. At start, on every status poll
- * and after each Connection command it caches `homelab fleet connection
- * list --json` and `connection domains --json`. A Request's secrets are
- * erased from its row when it ends, however it ends.
+ * and after each domain change it caches `homelab fleet domain list
+ * --json` in domain_list.
  *
  * Before each Request it brings the infra checkout to the newest commit
  * (syncCheckout), and each CLI run gets its own Vault token (vaultToken).
@@ -15,24 +14,18 @@
  */
 import { getLogger, type Logger } from "@viktorbarzin/log";
 
+import { hostname, SITE_PLACEHOLDER } from "#/lib/domains";
 import { type FleetRequest, parseRequest } from "#/lib/fleet";
 import type { RequestRow } from "#/server/db/schema.server";
 import type { Db } from "#/server/db.server";
-import {
-	connectionDomainsInvocation,
-	connectionListInvocation,
-	invocationFor,
-	statusInvocation,
-} from "./argv";
+import { domainListInvocation, invocationFor, statusInvocation } from "./argv";
 import { type CliResult, runCli } from "./cli";
 import { claimNext, failOrphans, finishRequest } from "./queue";
 import { postSlack, type SlackDeps, statusMessage } from "./slack";
 import {
-	parseConnectionOutput,
-	parseDomainsOutput,
+	parseDomainListOutput,
 	parseStatusOutput,
-	storeConnections,
-	storeDomains,
+	storeDomainList,
 	storeStatus,
 } from "./status";
 import type { VaultToken } from "./vault";
@@ -66,16 +59,13 @@ export interface WorkerConfig {
 const POLL_AFTER = new Set([
 	"run",
 	"rotate",
-	"move",
 	"enroll",
 	"remove",
-	"use-domain",
+	"default-domain",
+	"site-domain",
 ]);
-const CONNECTION_KINDS = new Set([
-	"save-connection",
-	"promote-connection",
-	"use-domain",
-]);
+/** These change the fleet default or a Box's domain, so the domain list is read again. */
+const DOMAIN_KINDS = new Set(["default-domain", "site-domain"]);
 
 export function createWorker(config: WorkerConfig) {
 	const log = config.log ?? getLogger("ha-fleet.worker");
@@ -154,51 +144,27 @@ export function createWorker(config: WorkerConfig) {
 			await slack(statusMessage(site.slug, site.changes));
 	}
 
-	/** Both Connection caches; one failing does not stop the other. */
-	async function refreshConnections(): Promise<void> {
-		await refreshConnectionList();
-		await refreshDomains();
-	}
-
-	async function refreshConnectionList(): Promise<void> {
+	/** A failure keeps the domain list stored before. */
+	async function refreshDomains(): Promise<void> {
 		const result = await cli(
-			connectionListInvocation(config.bin),
+			domainListInvocation(config.bin),
 			STATUS_TIMEOUT_MS,
 		);
 		const parsed =
-			result.code === 0 ? parseConnectionOutput(result.stdout) : null;
+			result.code === 0 ? parseDomainListOutput(result.stdout) : null;
 		if (!parsed?.ok) {
-			log.warning("connection list failed", {
+			log.warning("domain list failed", {
 				code: result.code,
 				output: result.output.slice(-2000),
-			});
-			return;
-		}
-		await storeConnections(config.db, parsed.connections, new Date());
-	}
-
-	/** A failure keeps the domains stored before. */
-	async function refreshDomains(): Promise<void> {
-		const result = await cli(
-			connectionDomainsInvocation(config.bin),
-			STATUS_TIMEOUT_MS,
-		);
-		const parsed = result.code === 0 ? parseDomainsOutput(result.stdout) : null;
-		if (!parsed?.ok) {
-			log.warning("connection domains failed", {
-				code: result.code,
-				output: result.output.slice(-2000),
+				...(parsed ? { reason: parsed.reason } : {}),
 			});
 			return;
 		}
 		if (parsed.rejected > 0)
-			log.warning(
-				"connection domains: elements in the wrong shape were dropped",
-				{
-					rejected: parsed.rejected,
-				},
-			);
-		await storeDomains(config.db, parsed.domains, new Date());
+			log.warning("domain list: elements in the wrong shape were dropped", {
+				rejected: parsed.rejected,
+			});
+		await storeDomainList(config.db, parsed.list, new Date());
 	}
 
 	/** Run the Request's command; false when it never started. */
@@ -246,20 +212,8 @@ export function createWorker(config: WorkerConfig) {
 			slug: row.slug,
 			ok,
 		});
-		if (request.kind === "save-connection")
-			await slack(
-				ok
-					? `HA fleet: connection ${request.domain} saved by ${row.requestedBy}`
-					: `HA fleet: saving connection ${request.domain} failed (asked by ${row.requestedBy})`,
-			);
-		if (request.kind === "promote-connection" && ok)
-			await slack(`HA fleet: next connection promoted by ${row.requestedBy}`);
-		if (request.kind === "use-domain")
-			await slack(
-				ok
-					? `HA fleet: domain ${request.domain} chosen by ${row.requestedBy}`
-					: `HA fleet: switching to ${request.domain} failed (asked by ${row.requestedBy})`,
-			);
+		const told = slackLine(request, ok, row.requestedBy);
+		if (told !== null) await slack(told);
 		return true;
 	}
 
@@ -278,7 +232,7 @@ export function createWorker(config: WorkerConfig) {
 		}
 		if (!(await execute(row, parsed.request))) return true;
 		if (POLL_AFTER.has(row.kind)) await pollStatus();
-		if (CONNECTION_KINDS.has(row.kind)) await refreshConnections();
+		if (DOMAIN_KINDS.has(row.kind)) await refreshDomains();
 		return true;
 	}
 
@@ -310,7 +264,7 @@ export function createWorker(config: WorkerConfig) {
 			if (Date.now() >= nextPoll) {
 				await guarded("status poll", pollStatus);
 				// The CLI is a second writer: re-read what it may have changed.
-				await guarded("connection list", refreshConnections);
+				await guarded("domain list", refreshDomains);
 			}
 			if (stopping) break;
 			const worked = await guarded("request", processNext);
@@ -322,15 +276,15 @@ export function createWorker(config: WorkerConfig) {
 	return {
 		processNext,
 		pollStatus,
-		refreshConnections,
-		/** The start-up steps: fail orphans, cache connections, poll status. */
+		refreshDomains,
+		/** The start-up steps: fail orphans, cache the domain list, poll status. */
 		async init(): Promise<void> {
 			const orphans = await failOrphans(config.db);
 			if (orphans > 0)
 				log.warning("requests left running by a stopped worker failed", {
 					count: orphans,
 				});
-			await guarded("connection list", refreshConnections);
+			await guarded("domain list", refreshDomains);
 			await guarded("status poll", pollStatus);
 		},
 		/** init, then the loop in the background until stop(). */
@@ -345,6 +299,27 @@ export function createWorker(config: WorkerConfig) {
 			await loop;
 		},
 	};
+}
+
+/** The Slack line for a domain change, done or failed; null for other kinds. */
+function slackLine(
+	request: FleetRequest,
+	ok: boolean,
+	who: string,
+): string | null {
+	if (request.kind === "default-domain")
+		return ok
+			? `HA fleet: fleet default set to ${hostname(request.choice, SITE_PLACEHOLDER)} by ${who}`
+			: `HA fleet: setting the fleet default to ${request.choice.domain} failed (asked by ${who})`;
+	if (request.kind === "site-domain") {
+		if (!ok) return `HA fleet: moving ${request.slug} failed (asked by ${who})`;
+		const where =
+			request.own_domain === null
+				? "the fleet default"
+				: hostname(request.own_domain, request.slug);
+		return `HA fleet: ${request.slug} moved to ${where} by ${who}`;
+	}
+	return null;
 }
 
 function errorText(err: unknown): string {

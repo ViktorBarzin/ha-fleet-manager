@@ -51,6 +51,8 @@ export interface SeedSite {
 	slug: string;
 	online?: boolean;
 	result?: "ok" | "failed" | "unknown";
+	/** The Box's own domain and prefix; unset follows the default, fleet-<slug>.example.com. */
+	own?: { domain: string; host_prefix: string };
 }
 
 /** A Site's status row, as the worker writes it after a poll. */
@@ -58,13 +60,17 @@ export async function seedSite({
 	slug,
 	online = true,
 	result = "ok",
+	own,
 }: SeedSite): Promise<void> {
+	const domain = own ?? { domain: "example.com", host_prefix: "fleet-" };
 	await call("/site", {
 		payload: {
 			slug,
 			serial: "ABC1234",
-			hostname: `fleet-${slug}.example.com`,
-			connection: "example.com",
+			hostname: `${domain.host_prefix}${slug}.${domain.domain}`,
+			domain: domain.domain,
+			host_prefix: domain.host_prefix,
+			follows_default: own === undefined,
 			online,
 			last_seen: new Date(Date.now() - 5 * 60_000).toISOString(),
 			run: {
@@ -75,6 +81,26 @@ export async function seedSite({
 				ha_version: "2026.12.1",
 			},
 			error: null,
+		},
+	});
+}
+
+const ID = "0123456789abcdef0123456789abcdef";
+
+/** A domain as `domain list --json` lists it. */
+export function zone(domain: string, status = "active") {
+	return { domain, status, account_id: ID, zone_id: ID };
+}
+
+/** The worker storing `domain list --json`: the fleet default (domain and prefix, or null) and the available domains. */
+export async function seedDomains(
+	fleetDefault: { domain: string; host_prefix: string } | null,
+	available: ReturnType<typeof zone>[],
+): Promise<void> {
+	await call("/domains", {
+		list: {
+			default: fleetDefault && { ...fleetDefault, account_id: ID, zone_id: ID },
+			available,
 		},
 	});
 }

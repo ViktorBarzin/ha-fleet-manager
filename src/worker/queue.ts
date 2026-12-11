@@ -4,7 +4,6 @@
  * same one. Each change tells the open pages to refetch (realtime).
  */
 import { asc, eq, sql } from "drizzle-orm";
-import { SECRET_ARGS } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import { type RequestRow, requests } from "#/server/db/schema.server";
 import type { Db } from "#/server/db.server";
@@ -36,10 +35,7 @@ export interface Finish {
 	output: string;
 }
 
-/** The Request's args without SECRET_ARGS: a Request that ended keeps none. */
-const withoutSecrets = sql`${requests.args} - ${`{${SECRET_ARGS.join(",")}}`}::text[]`;
-
-/** Store how the Request ended, and erase its secrets either way. */
+/** Store how the Request ended. */
 export async function finishRequest(
 	db: Db,
 	id: number,
@@ -52,7 +48,6 @@ export async function finishRequest(
 				state: finish.ok ? "done" : "failed",
 				output: finish.output,
 				finishedAt: new Date(),
-				args: withoutSecrets,
 			})
 			.where(eq(requests.id, id));
 		await invalidate(tx, [fleetKeys.requests]);
@@ -72,7 +67,6 @@ export async function failOrphans(db: Db): Promise<number> {
 				state: "failed",
 				output: sql`case when ${requests.output} = '' then 'worker restarted' else ${requests.output} || E'\\nworker restarted' end`,
 				finishedAt: new Date(),
-				args: withoutSecrets,
 			})
 			.where(eq(requests.state, "running"))
 			.returning({ id: requests.id });

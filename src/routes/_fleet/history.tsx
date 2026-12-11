@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 
 import { ErrorNote, RequestStateBadge, When } from "#/components/fleet";
-import { KIND_LABELS } from "#/lib/fleet";
+import { hostname, SITE_PLACEHOLDER } from "#/lib/domains";
+import { kindLabel } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import { getHistory } from "#/server/fleet.functions";
 import type { RequestView } from "#/server/fleet.server";
@@ -13,9 +14,17 @@ export const Route = createFileRoute("/_fleet/history")({
 });
 
 function target(r: RequestView): string {
-	if (r.slug) return r.slug;
-	if (r.kind === "run" || r.kind === "move") return "every Site";
+	if (r.kind === "run") return "every Site";
+	if (r.kind === "default-domain") return "fleet default";
 	return r.args.domain ?? "";
+}
+
+/** Where a domain change sends the Boxes; null for other kinds. */
+function destination(r: RequestView): string | null {
+	if (r.kind !== "default-domain" && r.kind !== "site-domain") return null;
+	const { domain, host_prefix = "" } = r.args;
+	if (domain === undefined) return "to the fleet default";
+	return `to ${hostname({ domain, host_prefix }, r.slug ?? SITE_PLACEHOLDER)}`;
 }
 
 function HistoryPage() {
@@ -49,7 +58,7 @@ function HistoryPage() {
 								<span className="w-28 text-muted-foreground">
 									<When iso={r.createdAt} />
 								</span>
-								<span className="font-medium">{KIND_LABELS[r.kind]}</span>
+								<span className="font-medium">{kindLabel(r.kind)}</span>
 								{r.slug ? (
 									<Link
 										to="/sites/$slug"
@@ -61,9 +70,9 @@ function HistoryPage() {
 								) : (
 									<span>{target(r)}</span>
 								)}
-								{r.kind === "move" ? (
+								{destination(r) ? (
 									<span className="text-muted-foreground">
-										to {r.args.domain}
+										{destination(r)}
 									</span>
 								) : null}
 								<RequestStateBadge state={r.state} />

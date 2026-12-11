@@ -3,9 +3,11 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
 import { useState } from "react";
 
+import { BoxDomainFields } from "#/components/domain-picker";
 import {
 	ErrorNote,
 	Online,
+	Queued,
 	RequestStateBadge,
 	RunResult,
 	Section,
@@ -14,26 +16,30 @@ import {
 import { Timeline } from "#/components/stages";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
+import { canMoveBox, hostname } from "#/lib/domains";
 import {
+	type DomainChoice,
 	enrollInput,
-	KIND_LABELS,
+	kindLabel,
 	type PlanView,
+	type SiteStatus,
 	shortRelease,
-	siteHostname,
 } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import { type Stage, siteStage } from "#/lib/stages";
 import {
 	dropPlan,
 	enrollPlanned,
+	getDomains,
 	getSiteEvents,
 	getSitePage,
-	moveSite,
 	removeSite,
 	rotateTunnel,
 	runNow,
+	setSiteDomain,
 	showLogins,
 } from "#/server/fleet.functions";
+import type { DomainListView } from "#/server/fleet.server";
 
 /** One Site: its status, actions, logins, enrollment events and Requests. */
 export const Route = createFileRoute("/_fleet/sites/$slug")({
@@ -58,32 +64,20 @@ function SitePage() {
 	});
 	const [queued, setQueued] = useState<string | null>(null);
 	const action = useMutation({
-		mutationFn: async (what: "run" | "rotate" | "move") => {
+		mutationFn: async (what: "run" | "rotate") => {
 			if (what === "run") await runNow({ data: { slug }, headers: headers() });
 			if (what === "rotate")
 				await rotateTunnel({ data: { slug }, headers: headers() });
-			if (what === "move") {
-				const domain = next?.domain;
-				if (!domain) throw new Error("there is no next Connection");
-				await moveSite({ data: { slug, domain }, headers: headers() });
-			}
 			return what;
 		},
 		onSuccess: (what) =>
-			setQueued(
-				what === "run"
-					? "Run queued."
-					: what === "rotate"
-						? "Rotation queued."
-						: "Move queued.",
-			),
+			setQueued(what === "run" ? "Run queued." : "Rotation queued."),
 	});
 
 	if (page.isPending)
 		return <p className="text-muted-foreground">Loading...</p>;
 	if (page.isError) return <ErrorNote error={page.error} />;
-	const { site, plan, enroll, history, connections } = page.data;
-	const next = connections.find((c) => c.state === "next");
+	const { site, plan, enroll, history } = page.data;
 	const status = site?.status;
 	const boot = events.data?.ok ? events.data : null;
 	const stage = siteStage({
@@ -139,10 +133,6 @@ function SitePage() {
 					<dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-sm">
 						<dt className="text-muted-foreground">Service tag</dt>
 						<dd className="font-mono">{status.serial}</dd>
-						<dt className="text-muted-foreground">Hostname</dt>
-						<dd>{status.hostname}</dd>
-						<dt className="text-muted-foreground">Connection</dt>
-						<dd>{status.connection}</dd>
 						<dt className="text-muted-foreground">VPN</dt>
 						<dd className="flex items-center gap-2">
 							<Online online={status.online} />
@@ -186,24 +176,14 @@ function SitePage() {
 					>
 						Rotate tunnel
 					</Button>
-					<Button
-						variant="outline"
-						onClick={() => action.mutate("move")}
-						disabled={action.isPending || !next}
-						title={
-							next
-								? `Move to ${siteHostname(next, slug)}`
-								: "Save a next Connection first"
-						}
-					>
-						{next ? `Move to ${siteHostname(next, slug)}` : "Move"}
-					</Button>
 				</div>
 				{queued ? (
 					<output className="text-sm text-muted-foreground">{queued}</output>
 				) : null}
 				<ErrorNote error={action.error} />
 			</Section>
+
+			{status ? <DomainCard slug={slug} status={status} /> : null}
 
 			<Logins slug={slug} />
 
@@ -237,6 +217,99 @@ function SitePage() {
 
 			<RemoveSite slug={slug} />
 		</main>
+	);
+}
+
+/** Where the Box is reached, and a move to its own domain or back to the fleet default. */
+function DomainCard({ slug, status }: { slug: string; status: SiteStatus }) {
+	const domains = useQuery({
+		queryKey: fleetKeys.domains,
+		queryFn: () => getDomains(),
+	});
+	return (
+		<Section title="Domain">
+			<dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-sm">
+				<dt className="text-muted-foreground">Hostname</dt>
+				<dd data-testid="box-hostname">{status.hostname || "none yet"}</dd>
+				<dt className="text-muted-foreground">Follows</dt>
+				<dd data-testid="box-follows">
+					{status.follows_default ? "the fleet default" : "its own domain"}
+				</dd>
+			</dl>
+			{domains.isPending ? (
+				<p className="text-sm text-muted-foreground">Loading...</p>
+			) : domains.isError ? (
+				<ErrorNote error={domains.error} />
+			) : domains.data === null ? (
+				<p className="text-sm text-muted-foreground" data-testid="not-loaded">
+					The domain list is not loaded yet. The worker reads it from Cloudflare
+					within 10 minutes.
+				</p>
+			) : (
+				<MoveBox slug={slug} status={status} list={domains.data} />
+			)}
+		</Section>
+	);
+}
+
+function MoveBox({
+	slug,
+	status,
+	list,
+}: {
+	slug: string;
+	status: SiteStatus;
+	list: DomainListView;
+}) {
+	const current: DomainChoice | null = status.follows_default
+		? null
+		: { domain: status.domain, host_prefix: status.host_prefix };
+	const [pick, setPick] = useState<DomainChoice | null>(current);
+	const queryClient = useQueryClient();
+	const move = useMutation({
+		mutationFn: () =>
+			setSiteDomain({
+				data: { slug, own_domain: pick },
+				headers: headers(),
+			}),
+		// Realtime skips the tab that queued it, so refetch here.
+		onSuccess: () =>
+			queryClient.invalidateQueries({ queryKey: fleetKeys.site(slug) }),
+	});
+	const allowed = canMoveBox(pick, list.available, status);
+
+	if (move.isSuccess) return <Queued text="Move queued." />;
+
+	return (
+		<form
+			className="flex max-w-xl flex-col gap-3"
+			data-testid="move-box"
+			onSubmit={(e) => {
+				e.preventDefault();
+				if (allowed) move.mutate();
+			}}
+		>
+			<BoxDomainFields
+				value={pick}
+				onChange={setPick}
+				available={list.available}
+				fleetDefault={list.default}
+				slug={slug}
+				current={current}
+			/>
+			<p className="text-sm text-muted-foreground">
+				Only this Box moves. It gets a new tunnel, and its old address works
+				until the new one answers.
+			</p>
+			<Button
+				type="submit"
+				className="self-start"
+				disabled={!allowed || move.isPending}
+			>
+				Move this Box
+			</Button>
+			<ErrorNote error={move.error} />
+		</form>
 	);
 }
 
@@ -373,7 +446,7 @@ function RequestList({ history }: { history: History }) {
 							<span className="w-28 text-muted-foreground">
 								<When iso={r.createdAt} />
 							</span>
-							<span className="font-medium">{KIND_LABELS[r.kind]}</span>
+							<span className="font-medium">{kindLabel(r.kind)}</span>
 							<RequestStateBadge state={r.state} />
 							<span className="text-muted-foreground">{r.requestedBy}</span>
 						</li>
@@ -457,6 +530,12 @@ function PlanSection({ plan }: { plan: PlanView }) {
 				<dd>{plan.location || "none"}</dd>
 				<dt className="text-muted-foreground">Time zone</dt>
 				<dd>{plan.timezone}</dd>
+				<dt className="text-muted-foreground">Domain</dt>
+				<dd data-testid="plan-domain">
+					{plan.ownDomain
+						? `${hostname(plan.ownDomain, plan.slug)}, its own domain`
+						: "Fleet default"}
+				</dd>
 				<dt className="text-muted-foreground">Planned by</dt>
 				<dd>
 					{plan.createdBy}, <When iso={plan.createdAt} />

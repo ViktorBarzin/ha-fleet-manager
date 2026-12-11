@@ -1,30 +1,25 @@
 /**
  * The web app's data. Its one write is a queued Request (contract 5): the
  * worker does the work. Reads come from the worker's caches (site_status,
- * connections, cloudflare_domains) and the Request history, which never
- * shows a Request's secrets (SECRET_ARGS).
+ * domain_list) and the Request history.
  */
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 
-import { domainRefusal } from "#/lib/domains";
+import { ownDomainRefusal } from "#/lib/domains";
 import {
-	type CloudflareDomain,
-	type ConnectionView,
+	type DomainChoice,
+	type DomainList,
 	type EnrollInput,
 	type FleetRequest,
 	type PlanInput,
 	type PlanView,
-	type RequestKind,
 	type RequestState,
 	requestColumns,
-	SECRET_ARGS,
 	type SiteStatus,
-	type UseDomainInput,
 } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import {
-	cloudflareDomains,
-	connections,
+	domainList,
 	plannedSites,
 	requests,
 	siteStatus,
@@ -77,7 +72,33 @@ export async function enqueue(
 export type PlannedSite = typeof plannedSites.$inferSelect;
 
 export function planView(row: PlannedSite): PlanView {
-	return { ...row, createdAt: row.createdAt.toISOString() };
+	const { domain, hostPrefix, ...rest } = row;
+	return {
+		...rest,
+		ownDomain: domain === null ? null : { domain, host_prefix: hostPrefix },
+		createdAt: row.createdAt.toISOString(),
+	};
+}
+
+function planColumns(input: PlanInput) {
+	const { own_domain, ...rest } = input;
+	return {
+		...rest,
+		domain: own_domain?.domain ?? null,
+		hostPrefix: own_domain?.host_prefix ?? "",
+	};
+}
+
+const NOT_LOADED =
+	"The domain list is not loaded yet. The worker reads it within 10 minutes.";
+
+/** Throws when a chosen domain is not an active domain the fleet's Cloudflare key sees. Null (follow the fleet default) always passes. */
+async function checkOwnDomain(tx: Tx, own: DomainChoice | null): Promise<void> {
+	if (own === null) return;
+	const list = await listDomains(tx);
+	if (list === null) throw new Error(NOT_LOADED);
+	const refused = ownDomainRefusal(own, list.available);
+	if (refused !== null) throw new Error(refused);
 }
 
 async function inFleet(tx: Tx, slug: string): Promise<boolean> {
@@ -98,9 +119,10 @@ export async function savePlan(
 	await db.transaction(async (tx) => {
 		if (await inFleet(tx, input.slug))
 			throw new Error(`${input.slug} is already in the fleet`);
+		await checkOwnDomain(tx, input.own_domain);
 		const [row] = await tx
 			.insert(plannedSites)
-			.values({ ...input, serviceTag: null, createdBy: who })
+			.values({ ...planColumns(input), serviceTag: null, createdBy: who })
 			.onConflictDoNothing()
 			.returning({ slug: plannedSites.slug });
 		if (!row) throw new Error(`${input.slug} is already planned`);
@@ -120,14 +142,16 @@ export async function enqueueEnroll(
 	source: string | null = null,
 ): Promise<number> {
 	return db.transaction(async (tx) => {
+		await checkOwnDomain(tx, input.own_domain);
 		if (!(await inFleet(tx, input.slug))) {
 			const { service_tag, ...rest } = input;
+			const columns = planColumns(rest);
 			await tx
 				.insert(plannedSites)
-				.values({ ...rest, serviceTag: service_tag, createdBy: who })
+				.values({ ...columns, serviceTag: service_tag, createdBy: who })
 				.onConflictDoUpdate({
 					target: plannedSites.slug,
-					set: { ...rest, serviceTag: service_tag },
+					set: { ...columns, serviceTag: service_tag },
 				});
 		}
 		const id = await insertRequest(tx, who, { kind: "enroll", ...input });
@@ -226,84 +250,97 @@ export async function getSite(db: Db, slug: string): Promise<SiteView | null> {
 	return row ? siteView(row) : null;
 }
 
-export async function listConnections(db: Db): Promise<ConnectionView[]> {
-	const rows = await db
-		.select()
-		.from(connections)
-		.orderBy(asc(connections.slot));
-	return rows.map((row) => row.payload);
+export interface DomainListView extends DomainList {
+	/** When the worker last read the list. */
+	refreshedAt: string;
 }
 
-export interface DomainList {
-	/** Sorted by domain. */
-	domains: CloudflareDomain[];
-	/** When the worker last stored the list; null before its first refresh. */
-	refreshedAt: string | null;
-}
-
-/** The domains the fleet's Cloudflare login sees, as the worker last stored them. */
-export async function listDomains(db: Db | Tx): Promise<DomainList> {
-	const rows = await db
-		.select()
-		.from(cloudflareDomains)
-		.orderBy(asc(cloudflareDomains.domain));
-	const newest = rows.reduce<Date | null>(
-		(at, row) => (at === null || row.refreshedAt > at ? row.refreshedAt : at),
-		null,
-	);
-	return {
-		domains: rows.map((row) => ({
-			domain: row.domain,
-			status: row.status,
-			account_id: row.accountId,
-			zone_id: row.zoneId,
-		})),
-		refreshedAt: newest?.toISOString() ?? null,
-	};
+/** The fleet default and the domains the fleet's Cloudflare key sees; null before the worker's first read. */
+export async function listDomains(db: Db | Tx): Promise<DomainListView | null> {
+	const [row] = await db.select().from(domainList);
+	return row
+		? { ...row.payload, refreshedAt: row.refreshedAt.toISOString() }
+		: null;
 }
 
 /**
- * Queue Use domain for an active domain the fleet's Cloudflare login sees.
- * One switch at a time: while a use-domain is queued or running, another is
- * refused, so a double click queues one.
+ * One domain change at a time, for the whole fleet: while a default-domain
+ * or site-domain is queued or running, another is refused, so a double
+ * click queues one. The advisory lock makes the check and the insert one
+ * step across tabs and admins.
  */
-export async function enqueueUseDomain(
+async function enqueueDomainChange(
 	db: Db,
 	who: string,
-	input: UseDomainInput,
-	source: string | null = null,
+	request: Extract<FleetRequest, { kind: "default-domain" | "site-domain" }>,
+	source: string | null,
 ): Promise<number> {
 	return db.transaction(async (tx) => {
-		await tx.execute(sql`select pg_advisory_xact_lock(hashtext('use-domain'))`);
-		const refused = domainRefusal(input, (await listDomains(tx)).domains);
-		if (refused !== null) throw new Error(refused);
+		await tx.execute(
+			sql`select pg_advisory_xact_lock(hashtext('domain-change'))`,
+		);
+		if (request.kind === "site-domain" && !(await inFleet(tx, request.slug)))
+			throw new Error(`${request.slug} is not in the fleet`);
+		await checkOwnDomain(
+			tx,
+			request.kind === "default-domain" ? request.choice : request.own_domain,
+		);
 		const [waiting] = await tx
 			.select({ id: requests.id })
 			.from(requests)
 			.where(
 				and(
-					eq(requests.kind, "use-domain"),
+					inArray(requests.kind, ["default-domain", "site-domain"]),
 					inArray(requests.state, ["queued", "running"]),
 				),
 			)
 			.limit(1);
 		if (waiting)
 			throw new Error(
-				"A domain switch is already queued. Follow it in History.",
+				"A domain change is already queued. Follow it in History.",
 			);
-		const id = await insertRequest(tx, who, { kind: "use-domain", ...input });
+		const id = await insertRequest(tx, who, request);
 		await publish(tx, [fleetKeys.requests], source);
 		return id;
 	});
 }
 
-const SECRET_NAMES: ReadonlySet<string> = new Set(SECRET_ARGS);
+/** Set the fleet default: every Box that follows it moves. */
+export async function enqueueDefaultDomain(
+	db: Db,
+	who: string,
+	choice: DomainChoice,
+	source: string | null = null,
+): Promise<number> {
+	return enqueueDomainChange(
+		db,
+		who,
+		{ kind: "default-domain", choice },
+		source,
+	);
+}
+
+/** Move one Box to its own domain, or back to the fleet default (null). */
+export async function enqueueSiteDomain(
+	db: Db,
+	who: string,
+	slug: string,
+	own: DomainChoice | null,
+	source: string | null = null,
+): Promise<number> {
+	return enqueueDomainChange(
+		db,
+		who,
+		{ kind: "site-domain", slug, own_domain: own },
+		source,
+	);
+}
 
 export interface RequestView {
 	id: number;
-	kind: RequestKind;
+	/** A RequestKind, or a kind an older release ran (kindLabel names it). */
+	kind: string;
 	slug: string | null;
-	/** The arguments, without SECRET_ARGS. */
 	args: Record<string, string>;
 	requestedBy: string;
 	state: RequestState;
@@ -324,14 +361,11 @@ export async function listRequests(
 		.orderBy(desc(requests.id))
 		.limit(opts.limit);
 	return rows.map((row) => {
-		const args = Object.fromEntries(
-			Object.entries(row.args).filter(([name]) => !SECRET_NAMES.has(name)),
-		);
 		return {
 			id: row.id,
-			kind: row.kind as RequestKind,
+			kind: row.kind,
 			slug: row.slug,
-			args,
+			args: row.args,
 			requestedBy: row.requestedBy,
 			state: row.state as RequestState,
 			output: row.output,

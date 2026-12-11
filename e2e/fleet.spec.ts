@@ -5,13 +5,13 @@ import {
 	addUser,
 	call,
 	collectErrors,
+	seedDomains,
 	seedSite,
 	shot,
 	signedInPage,
 	storedRequests,
+	zone,
 } from "./fixtures";
-
-const ID = "0123456789abcdef0123456789abcdef";
 
 let who = "";
 let n = 0;
@@ -29,6 +29,9 @@ test("Enroll checks each field like the CLI, then queues one Request", async ({
 	const page = await signedInPage(browser, who, "/enroll");
 	const errors = collectErrors(page);
 	await expect(page.getByLabel("Time zone")).toHaveValue("Europe/Sofia");
+	// Before the worker reads the domain list, the Box follows the default.
+	await expect(page.getByTestId("not-loaded")).toBeVisible();
+	await expect(page.getByLabel("Domain", { exact: true })).toHaveValue("");
 	await page.getByLabel("Site").fill("Client Name");
 	await page.getByLabel("Service tag").fill("ab1");
 	await page.getByLabel("Profile").fill("../x");
@@ -101,116 +104,143 @@ test("Show logins needs a fresh sign-in, shows both logins with codes and is rec
 	});
 });
 
-const zone = (domain: string, status = "active") => ({
-	domain,
-	status,
-	account_id: ID,
-	zone_id: ID,
-});
-
-test("Domain shows where Boxes are reached, with no ids, and finishes a switch that stopped half way", async ({
+test("Enroll starts on the fleet default and can give the Box its own domain and prefix", async ({
 	browser,
 }) => {
-	await call("/connection", {
-		payload: {
-			slot: "a",
-			state: "current",
-			domain: "example.com",
-			host_prefix: "fleet-",
-			account_id: ID,
-			zone_id: ID,
-		},
-	});
-	await call("/domains", { domains: [zone("example.com")] });
-	const page = await signedInPage(browser, who, "/connections");
+	await seedDomains({ domain: "example.com", host_prefix: "fleet-" }, [
+		zone("a.example"),
+		zone("example.com"),
+		zone("pending.example", "pending"),
+	]);
+	const page = await signedInPage(browser, who, "/enroll");
 	const errors = collectErrors(page);
-	await expect(page.getByTestId("current-domain")).toHaveText(
-		"Boxes are reached at fleet-<site>.example.com",
+	const select = page.getByLabel("Domain", { exact: true });
+	const preview = page.getByTestId("box-preview");
+	await expect(select).toHaveValue("");
+	await expect(select.locator("option")).toHaveText([
+		"Fleet default (fleet-<site>.example.com)",
+		"a.example",
+		"example.com",
+	]);
+	await expect(page.getByLabel("Host prefix")).toHaveCount(0);
+	await page.getByLabel("Site").fill("site-7");
+	await expect(select.locator("option").first()).toHaveText(
+		"Fleet default (fleet-site-7.example.com)",
 	);
-	await expect(page.getByText(ID)).toHaveCount(0);
-	await expect(page.getByTestId("half-way")).toHaveCount(0);
-	await expect(page.getByText(/sign in/i)).toHaveCount(0);
-	expect((await page.request.get("/connections/connect")).status()).toBe(404);
+	await expect(preview).toHaveText(
+		"The Box will be reached at fleet-site-7.example.com",
+	);
 
-	await call("/connection", {
-		payload: {
-			slot: "b",
-			state: "next",
-			domain: "example.org",
-			host_prefix: "",
-			account_id: ID,
-			zone_id: ID,
+	await select.selectOption("a.example");
+	const prefix = page.getByLabel("Host prefix");
+	await expect(prefix).toHaveValue("");
+	await expect(preview).toHaveText(
+		"The Box will be reached at site-7.a.example",
+	);
+	await prefix.fill("ha-");
+	await expect(preview).toHaveText(
+		"The Box will be reached at ha-site-7.a.example",
+	);
+	await page.getByLabel("Service tag").fill("abc1234");
+	await page.getByLabel("Profile").fill("wyse-5070");
+	await shot(page, "enroll-domain");
+	await page.getByRole("button", { name: "Enroll" }).click();
+	await expect(page.getByTestId("enroll-queued")).toBeVisible();
+	expect(await storedRequests()).toEqual([
+		{
+			kind: "enroll",
+			slug: "site-7",
+			args: {
+				service_tag: "ABC1234",
+				profile: "wyse-5070",
+				location: "",
+				timezone: "Europe/Sofia",
+				domain: "a.example",
+				host_prefix: "ha-",
+			},
+			requested_by: who,
+			state: "queued",
 		},
-	});
-	await page.reload();
-	await expect(page.getByTestId("half-way")).toContainText(
-		"Switching to example.org stopped half way.",
-	);
-	await expect(page.getByTestId("pick-domain")).toBeVisible();
-	await shot(page, "connections-half-way");
-	await page.getByRole("button", { name: "Finish switching" }).click();
-	await expect(page.getByTestId("queued")).toContainText(
-		"Finish switching queued.",
-	);
-	expect((await storedRequests()).map((r) => [r.kind, r.slug, r.args])).toEqual(
-		[
-			["move", null, { domain: "example.org" }],
-			["promote-connection", null, {}],
+	]);
+	// The form starts again on the fleet default.
+	await expect(select).toHaveValue("");
+
+	// A planned Site keeps its own domain for the Enroll its page makes later.
+	await page.getByLabel("Site").fill("site-8");
+	await page.getByLabel("Profile").fill("wyse-5070");
+	await select.selectOption("example.com");
+	await page.getByRole("button", { name: "Save as planned" }).click();
+	await expect(page.getByTestId("plan-saved")).toBeVisible();
+	expect(await call("/plans")).toEqual({
+		plans: [
+			{
+				slug: "site-7",
+				service_tag: "ABC1234",
+				domain: "a.example",
+				host_prefix: "ha-",
+			},
+			{
+				slug: "site-8",
+				service_tag: null,
+				domain: "example.com",
+				host_prefix: "",
+			},
 		],
+	});
+	await page.goto("/sites/site-8");
+	await expect(page.getByTestId("plan-domain")).toHaveText(
+		"site-8.example.com, its own domain",
 	);
 	expect(errors).toEqual([]);
 });
 
-test("with no domains the page says how one gets there, and shows the picker once the worker stores some", async ({
+test("Connections waits for the domain list, then says how a domain gets there, and shows the picker once the worker stores some", async ({
 	browser,
 }) => {
 	const page = await signedInPage(browser, who, "/connections");
 	const errors = collectErrors(page);
-	await expect(page.getByTestId("current-domain")).toHaveText("No domain yet.");
+	await expect(page.getByTestId("not-loaded")).toHaveText(
+		"The domain list is not loaded yet. The worker reads it from Cloudflare within 10 minutes.",
+	);
+	await shot(page, "connections-not-loaded");
+
+	// The worker's refresh reaches the open page without a reload.
+	await seedDomains(null, []);
+	await expect(page.getByTestId("current-default")).toHaveText(
+		"No fleet default yet.",
+	);
 	await expect(page.getByTestId("no-domains")).toHaveText(
 		"No domains yet. A client adds their domain to their Cloudflare account and invites Viktor's Cloudflare login as an Administrator; it shows up here.",
 	);
-	await expect(page.getByTestId("pick-domain")).toHaveCount(0);
-	await shot(page, "connections-empty");
+	await expect(page.getByTestId("pick-default")).toHaveCount(0);
 
-	// The worker's refresh reaches the open page without a reload.
-	await call("/domains", {
-		domains: [zone("a.example", "pending"), zone("b.example")],
-	});
+	await seedDomains(null, [zone("a.example", "pending"), zone("b.example")]);
 	const select = page.getByLabel("Domain", { exact: true });
 	await expect(select).toHaveValue("b.example");
 	await expect(page.getByTestId("no-domains")).toHaveCount(0);
 	await expect(
-		page.getByRole("button", { name: "Use this domain" }),
+		page.getByRole("button", { name: "Set fleet default" }),
 	).toBeEnabled();
 	expect(errors).toEqual([]);
 });
 
-test("the picker starts on the current domain, lists pending ones disabled, and queues one use-domain", async ({
+test("the fleet default picker starts on the default, lists pending domains disabled, and queues one default-domain", async ({
 	browser,
 }) => {
-	await call("/connection", {
-		payload: {
-			slot: "a",
-			state: "current",
-			domain: "example.com",
-			host_prefix: "fleet-",
-			account_id: ID,
-			zone_id: ID,
-		},
-	});
-	await call("/domains", {
-		domains: [
-			zone("a.example"),
-			zone("example.com"),
-			zone("ranina.example", "pending"),
-		],
-	});
+	await seedDomains({ domain: "example.com", host_prefix: "fleet-" }, [
+		zone("a.example"),
+		zone("example.com"),
+		zone("ranina.example", "pending"),
+	]);
 	const page = await signedInPage(browser, who, "/connections");
 	const errors = collectErrors(page);
 	const select = page.getByLabel("Domain", { exact: true });
 	const prefix = page.getByLabel("Host prefix");
-	const use = page.getByRole("button", { name: "Use this domain" });
+	const set = page.getByRole("button", { name: "Set fleet default" });
+	await expect(page.getByTestId("current-default")).toHaveText(
+		"Boxes that follow the default are reached at fleet-<site>.example.com",
+	);
+	await expect(page.getByText(/sign in/i)).toHaveCount(0);
 	await expect(select).toHaveValue("example.com");
 	await expect(select.locator("option")).toHaveText([
 		"a.example",
@@ -222,57 +252,142 @@ test("the picker starts on the current domain, lists pending ones disabled, and 
 	).toBeDisabled();
 	await expect(prefix).toHaveValue("fleet-");
 	await expect(
-		page.getByText("Optional. Put before the site name, for example fleet-"),
+		page.getByText(
+			"Boxes that follow the default move to the new address. Boxes with their own domain stay where they are.",
+		),
 	).toBeVisible();
 	await expect(page.getByTestId("preview")).toHaveText(
-		"Boxes will be reached at fleet-<site>.example.com",
+		"Boxes that follow the default will be reached at fleet-<site>.example.com",
 	);
-	await expect(use).toBeDisabled();
-	await shot(page, "connections-ready");
+	await expect(set).toBeDisabled();
+	await shot(page, "connections");
 
-	// The current domain with another prefix is a change.
+	// The default's domain with another prefix is a change.
 	await prefix.fill("");
-	await expect(use).toBeEnabled();
+	await expect(set).toBeEnabled();
 	await prefix.fill("fleet-");
-	await expect(use).toBeDisabled();
+	await expect(set).toBeDisabled();
 
 	// Another domain starts with no prefix.
 	await select.selectOption("a.example");
 	await expect(prefix).toHaveValue("");
 	await expect(page.getByTestId("preview")).toHaveText(
-		"Boxes will be reached at <site>.a.example",
+		"Boxes that follow the default will be reached at <site>.a.example",
 	);
 	await prefix.fill("-bad");
 	await expect(page.getByTestId("host_prefix-error")).toBeVisible();
-	await expect(use).toBeDisabled();
+	await expect(set).toBeDisabled();
 	await prefix.fill("fleetb-");
-	await expect(page.getByTestId("preview")).toHaveText(
-		"Boxes will be reached at fleetb-<site>.a.example",
-	);
-	await select.selectOption("example.com");
-	await expect(prefix).toHaveValue("fleet-");
-	await select.selectOption("a.example");
-	await prefix.fill("fleetb-");
-	await use.click();
+	await set.click();
 	await expect(page.getByTestId("queued")).toHaveText(
-		"Switch queued. Follow it in History.",
+		"Fleet default change queued. Follow it in History.",
 	);
-	await expect(page.getByTestId("pick-domain")).toHaveCount(0);
-	await shot(page, "connections-queued");
+	await expect(page.getByTestId("pick-default")).toHaveCount(0);
 	expect((await storedRequests()).map((r) => [r.kind, r.slug, r.args])).toEqual(
-		[["use-domain", null, { domain: "a.example", host_prefix: "fleetb-" }]],
+		[["default-domain", null, { domain: "a.example", host_prefix: "fleetb-" }]],
 	);
 
-	// A second switch while one waits is refused by the server.
+	// A second change while one waits is refused by the server.
 	await page.reload();
 	await select.selectOption("a.example");
-	await use.click();
+	await set.click();
 	await expect(page.getByRole("alert")).toHaveText(
-		"A domain switch is already queued. Follow it in History.",
+		"A domain change is already queued. Follow it in History.",
 	);
 	expect(await storedRequests()).toHaveLength(1);
 
 	await page.goto("/history");
-	await expect(page.getByTestId("request").first()).toContainText("Use domain");
+	await expect(page.getByTestId("request").first()).toContainText(
+		"Set fleet default",
+	);
+	await expect(page.getByTestId("request").first()).toContainText(
+		"to fleetb-<site>.a.example",
+	);
+	expect(errors).toEqual([]);
+});
+
+test("a Box page moves only that Box to its own domain, or back to the fleet default", async ({
+	browser,
+}) => {
+	await seedSite({ slug: "site-1" });
+	await seedSite({
+		slug: "site-2",
+		own: { domain: "b.example", host_prefix: "ha-" },
+	});
+	await seedDomains({ domain: "example.com", host_prefix: "fleet-" }, [
+		zone("b.example"),
+		zone("example.com"),
+		zone("pending.example", "pending"),
+	]);
+	const page = await signedInPage(browser, who, "/sites/site-1");
+	const errors = collectErrors(page);
+	const select = page.getByLabel("Domain", { exact: true });
+	const preview = page.getByTestId("box-preview");
+	const move = page.getByRole("button", { name: "Move this Box" });
+	await expect(page.getByTestId("box-hostname")).toHaveText(
+		"fleet-site-1.example.com",
+	);
+	await expect(page.getByTestId("box-follows")).toHaveText("the fleet default");
+	await expect(select).toHaveValue("");
+	await expect(select.locator("option")).toHaveText([
+		"Fleet default (fleet-site-1.example.com)",
+		"b.example",
+		"example.com",
+	]);
+	await expect(move).toBeDisabled();
+	await shot(page, "box-domain-default");
+
+	await select.selectOption("b.example");
+	await expect(page.getByLabel("Host prefix")).toHaveValue("");
+	await expect(preview).toHaveText(
+		"The Box will be reached at site-1.b.example",
+	);
+	await page.getByLabel("Host prefix").fill("ha-");
+	await expect(preview).toHaveText(
+		"The Box will be reached at ha-site-1.b.example",
+	);
+	await expect(
+		page.getByText(
+			"Only this Box moves. It gets a new tunnel, and its old address works until the new one answers.",
+		),
+	).toBeVisible();
+	await shot(page, "box-domain");
+	await move.click();
+	await expect(page.getByTestId("queued")).toHaveText(
+		"Move queued. Follow it in History.",
+	);
+
+	// The Box with its own domain starts on it, and can go back to the default.
+	await call("/reset-requests");
+	await page.goto("/sites/site-2");
+	await expect(page.getByTestId("box-follows")).toHaveText("its own domain");
+	await expect(select).toHaveValue("b.example");
+	await expect(page.getByLabel("Host prefix")).toHaveValue("ha-");
+	await expect(move).toBeDisabled();
+	await shot(page, "box-domain-own");
+	await select.selectOption("");
+	await expect(page.getByLabel("Host prefix")).toHaveCount(0);
+	await expect(preview).toHaveText(
+		"The Box will be reached at fleet-site-2.example.com",
+	);
+	await move.click();
+	await expect(page.getByTestId("queued")).toBeVisible();
+	expect((await storedRequests()).map((r) => [r.kind, r.slug, r.args])).toEqual(
+		[["site-domain", "site-2", {}]],
+	);
+	expect(errors).toEqual([]);
+});
+
+test("a Box page shows its hostname before the domain list is loaded", async ({
+	browser,
+}) => {
+	await seedSite({ slug: "site-1" });
+	const page = await signedInPage(browser, who, "/sites/site-1");
+	const errors = collectErrors(page);
+	await expect(page.getByTestId("box-hostname")).toHaveText(
+		"fleet-site-1.example.com",
+	);
+	await expect(page.getByTestId("not-loaded")).toBeVisible();
+	await expect(page.getByTestId("move-box")).toHaveCount(0);
 	expect(errors).toEqual([]);
 });

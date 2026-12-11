@@ -2,21 +2,16 @@ import { describe, expect, test } from "bun:test";
 
 import {
 	cloudflareDomain,
+	domainChoice,
 	enrollInput,
-	KIND_LABELS,
+	fleetDefault,
+	kindLabel,
 	parseRequest,
 	requestColumns,
-	saveConnectionInput,
-	siteHostname,
 	siteStatus,
 } from "./fleet";
 
-const TOKEN = "A".repeat(40);
 const ID = "0123456789abcdef0123456789abcdef";
-const CLIENT_ID = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
-const SECRET = "cf-client-secret-0123456789abcdef";
-const CODE = "cf-code.0123456789abcdef";
-const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 
 describe("the Enroll form", () => {
 	const good = {
@@ -25,6 +20,7 @@ describe("the Enroll form", () => {
 		profile: "wyse-5070",
 		location: "",
 		timezone: "Europe/Sofia",
+		own_domain: null,
 	};
 
 	test("upper-cases and trims the Service tag", () => {
@@ -43,49 +39,52 @@ describe("the Enroll form", () => {
 		["location", "x".repeat(501)],
 		["timezone", "Mars/Olympus"],
 		["timezone", ""],
+		["own_domain", { domain: "example", host_prefix: "" }],
+		["own_domain", { domain: "example.com", host_prefix: "-x" }],
 	])("refuses a bad %s (%p)", (field, value) => {
 		expect(enrollInput.safeParse({ ...good, [field]: value }).success).toBe(
 			false,
 		);
 	});
 
-	test("takes a 500-character location and a 31-character slug", () => {
+	test("takes a 500-character location, a 31-character slug and an own domain", () => {
 		const parsed = enrollInput.safeParse({
 			...good,
 			slug: `s${"x".repeat(30)}`,
 			location: "x".repeat(500),
+			own_domain: { domain: "example.com", host_prefix: "fleet-" },
 		});
 		expect(parsed.success).toBe(true);
 	});
 });
 
-describe("Save connection", () => {
-	const good = {
-		domain: "example.com",
-		host_prefix: "fleet-",
-		account_id: ID,
-		zone_id: ID,
-		api_token: TOKEN,
-	};
-
-	test("takes an empty host prefix", () => {
+describe("a domain choice", () => {
+	test.each([
+		["", true],
+		["fleet-", true],
+		["a", true],
+		[`a${"b".repeat(29)}`, true],
+		[`a${"b".repeat(30)}`, false],
+		["-fleet", false],
+		["fleet.", false],
+		["Fleet", false],
+		[" fleet", false],
+	])("host prefix %p ok: %p", (prefix, ok) => {
 		expect(
-			saveConnectionInput.safeParse({ ...good, host_prefix: "" }).success,
-		).toBe(true);
+			domainChoice.safeParse({ domain: "example.com", host_prefix: prefix })
+				.success,
+		).toBe(ok);
 	});
 
 	test.each([
-		["domain", "localhost"],
-		["domain", "Example.com"],
-		["host_prefix", "fleet."],
-		["account_id", "xyz"],
-		["zone_id", ID.toUpperCase()],
-		["api_token", "short"],
-		["api_token", `${TOKEN} `],
-	])("refuses a bad %s (%p)", (field, value) => {
-		expect(
-			saveConnectionInput.safeParse({ ...good, [field]: value }).success,
-		).toBe(false);
+		"localhost",
+		"Example.com",
+		"-x.example",
+		"",
+	])("refuses the domain %p", (domain) => {
+		expect(domainChoice.safeParse({ domain, host_prefix: "" }).success).toBe(
+			false,
+		);
 	});
 });
 
@@ -99,24 +98,35 @@ describe("parseRequest", () => {
 				profile: "wyse-5070",
 				location: "",
 				timezone: "Europe/Sofia",
+				own_domain: null,
+			},
+			{
+				kind: "enroll",
+				slug: "site-1",
+				service_tag: "ABC1234",
+				profile: "wyse-5070",
+				location: "",
+				timezone: "Europe/Sofia",
+				own_domain: { domain: "example.org", host_prefix: "" },
 			},
 			{ kind: "remove", slug: "site-1" },
 			{ kind: "run", slug: "site-1" },
 			{ kind: "run", slug: null },
 			{ kind: "rotate", slug: "site-1" },
-			{ kind: "move", slug: "site-1", domain: "example.org" },
-			{ kind: "move", slug: null, domain: "example.org" },
 			{
-				kind: "save-connection",
-				domain: "example.com",
-				host_prefix: "",
-				account_id: ID,
-				zone_id: ID,
-				api_token: TOKEN,
+				kind: "default-domain",
+				choice: { domain: "example.org", host_prefix: "fleet-" },
 			},
-			{ kind: "promote-connection" },
-			{ kind: "use-domain", domain: "example.org", host_prefix: "fleet-" },
-			{ kind: "use-domain", domain: "example.org", host_prefix: "" },
+			{
+				kind: "default-domain",
+				choice: { domain: "example.org", host_prefix: "" },
+			},
+			{
+				kind: "site-domain",
+				slug: "site-1",
+				own_domain: { domain: "example.org", host_prefix: "box-" },
+			},
+			{ kind: "site-domain", slug: "site-1", own_domain: null },
 		] as const;
 		for (const request of requests) {
 			const { kind, slug, args } = requestColumns(request);
@@ -124,103 +134,109 @@ describe("parseRequest", () => {
 		}
 	});
 
+	test("an own domain is stored flat, and following the default stores nothing", () => {
+		expect(
+			requestColumns({
+				kind: "site-domain",
+				slug: "site-1",
+				own_domain: { domain: "example.org", host_prefix: "" },
+			}),
+		).toEqual({
+			kind: "site-domain",
+			slug: "site-1",
+			args: { domain: "example.org", host_prefix: "" },
+		});
+		expect(
+			requestColumns({ kind: "site-domain", slug: "site-1", own_domain: null }),
+		).toEqual({ kind: "site-domain", slug: "site-1", args: {} });
+	});
+
+	const enrollArgs = {
+		service_tag: "ABC1234",
+		profile: "wyse-5070",
+		location: "",
+		timezone: "Europe/Sofia",
+	};
+
 	test.each([
 		["an unknown kind", "reboot", "site-1", {}],
+		["a removed kind", "use-domain", null, { domain: "example.org" }],
+		["a removed move", "move", null, { domain: "example.org" }],
 		["remove with no site", "remove", null, {}],
 		["rotate with no site", "rotate", null, {}],
-		["enroll with no site", "enroll", null, {}],
+		["enroll with no site", "enroll", null, enrollArgs],
 		["a bad slug", "run", "Bad Slug", {}],
 		["extra arguments", "run", "site-1", { force: "yes" }],
-		["promote with a site", "promote-connection", "site-1", {}],
-		["save-connection with a site", "save-connection", "site-1", {}],
-		["move to a bad domain", "move", null, { domain: "-x" }],
 		[
-			"use-domain with a dot in the host prefix",
-			"use-domain",
-			null,
-			{ domain: "example.org", host_prefix: "fleet." },
-		],
-		[
-			"use-domain with a host prefix that starts with a dash",
-			"use-domain",
-			null,
-			{ domain: "example.org", host_prefix: "-fleet" },
-		],
-		[
-			"use-domain with a bad domain",
-			"use-domain",
-			null,
-			{ domain: "example", host_prefix: "" },
-		],
-		[
-			"use-domain with no host prefix",
-			"use-domain",
-			null,
-			{ domain: "example.org" },
-		],
-		[
-			"use-domain with a site",
-			"use-domain",
+			"enroll with a domain but no host prefix",
+			"enroll",
 			"site-1",
-			{ domain: "example.org", host_prefix: "" },
+			{ ...enrollArgs, domain: "example.org" },
+		],
+		[
+			"enroll with a host prefix but no domain",
+			"enroll",
+			"site-1",
+			{ ...enrollArgs, host_prefix: "x" },
 		],
 		[
 			"enroll with a shell in the profile",
 			"enroll",
 			"site-1",
-			{
-				service_tag: "ABC1234",
-				profile: "x;rm -rf /",
-				location: "",
-				timezone: "Europe/Sofia",
-			},
+			{ ...enrollArgs, profile: "x;rm -rf /" },
+		],
+		[
+			"default-domain with a site",
+			"default-domain",
+			"site-1",
+			{ domain: "example.org", host_prefix: "" },
+		],
+		[
+			"default-domain with a dot in the host prefix",
+			"default-domain",
+			null,
+			{ domain: "example.org", host_prefix: "fleet." },
+		],
+		[
+			"default-domain with a host prefix that starts with a dash",
+			"default-domain",
+			null,
+			{ domain: "example.org", host_prefix: "-fleet" },
+		],
+		[
+			"default-domain with no host prefix",
+			"default-domain",
+			null,
+			{ domain: "example.org" },
+		],
+		["default-domain with nothing", "default-domain", null, {}],
+		[
+			"site-domain with no site",
+			"site-domain",
+			null,
+			{ domain: "example.org", host_prefix: "" },
+		],
+		[
+			"site-domain with a domain but no host prefix",
+			"site-domain",
+			"site-1",
+			{ domain: "example.org" },
+		],
+		[
+			"site-domain with a bad domain",
+			"site-domain",
+			"site-1",
+			{ domain: "example", host_prefix: "" },
 		],
 	])("refuses %s", (_name, kind, slug, args) => {
 		expect(parseRequest(kind, slug, args).ok).toBe(false);
 	});
 
-	test("use-domain is labelled for the History", () => {
-		expect(KIND_LABELS["use-domain"]).toBe("Use domain");
-	});
-
-	test("an old Save Cloudflare app is refused: infra sets the app now", () => {
-		expect(
-			parseRequest("save-cloudflare-app", null, {
-				client_id: CLIENT_ID,
-				client_secret: SECRET,
-			}),
-		).toEqual({
-			ok: false,
-			reason:
-				"Save Cloudflare app no longer runs: infra sets the fleet's Cloudflare app (stacks/cloudflared)",
-		});
-		expect(KIND_LABELS["save-cloudflare-app"]).toBe("Save Cloudflare app");
-	});
-
-	test("an old connect is refused: the fleet's own token lists the domains now", () => {
-		const refused = {
-			ok: false as const,
-			reason: "Cloudflare sign-in was removed; pick the domain on Connections",
-		};
-		expect(
-			parseRequest("connect", null, {
-				code: CODE,
-				code_verifier: VERIFIER,
-				redirect_uri: "https://fleet.example/connections/callback",
-			}),
-		).toEqual(refused);
-		expect(parseRequest("connect", null, {})).toEqual(refused);
-		expect(KIND_LABELS.connect).toBe("Connect Cloudflare");
-	});
-
-	test("a save-connection without its token, after the worker erased it, does not parse", () => {
-		const result = parseRequest("save-connection", null, {
-			domain: "example.com",
-			host_prefix: "",
-			account_id: ID,
-			zone_id: ID,
-		});
-		expect(result.ok).toBe(false);
+	test("the History labels every kind, and names one it no longer runs", () => {
+		expect(kindLabel("default-domain")).toBe("Set fleet default");
+		expect(kindLabel("site-domain")).toBe("Set Box domain");
+		expect(kindLabel("enroll")).toBe("Enroll");
+		expect(kindLabel("use-domain")).toBe("use-domain");
 	});
 });
 
@@ -229,7 +245,9 @@ describe("siteStatus", () => {
 		slug: "site-1",
 		serial: "ABC1234",
 		hostname: "fleet-site-1.example.com",
-		connection: "example.com",
+		domain: "example.com",
+		host_prefix: "fleet-",
+		follows_default: true,
 		online: true,
 		last_seen: "2026-12-09T10:00:00Z",
 		run: {
@@ -245,6 +263,14 @@ describe("siteStatus", () => {
 	test("takes the CLI's shape, with or without a Run", () => {
 		expect(siteStatus.safeParse(good).success).toBe(true);
 		expect(siteStatus.safeParse({ ...good, run: null }).success).toBe(true);
+		expect(
+			siteStatus.safeParse({
+				...good,
+				domain: "example.org",
+				host_prefix: "",
+				follows_default: false,
+			}).success,
+		).toBe(true);
 	});
 
 	test("refuses markup in fields that reach Slack", () => {
@@ -261,23 +287,18 @@ describe("siteStatus", () => {
 			}).success,
 		).toBe(false);
 		expect(siteStatus.safeParse({ ...good, slug: "<x>" }).success).toBe(false);
+		expect(siteStatus.safeParse({ ...good, domain: "<x>" }).success).toBe(
+			false,
+		);
+		expect(siteStatus.safeParse({ ...good, host_prefix: "<x>" }).success).toBe(
+			false,
+		);
 	});
-});
 
-test("siteHostname tells two Connections on one domain apart", () => {
-	const view = { account_id: ID, zone_id: ID, domain: "example.com" };
-	expect(
-		siteHostname(
-			{ ...view, slot: "a", state: "current", host_prefix: "fleet-" },
-			"site-1",
-		),
-	).toBe("fleet-site-1.example.com");
-	expect(
-		siteHostname(
-			{ ...view, slot: "b", state: "next", host_prefix: "" },
-			"site-1",
-		),
-	).toBe("site-1.example.com");
+	test("needs the domain fields the CLI prints", () => {
+		const { follows_default: _, ...without } = good;
+		expect(siteStatus.safeParse(without).success).toBe(false);
+	});
 });
 
 describe("cloudflareDomain", () => {
@@ -303,5 +324,28 @@ describe("cloudflareDomain", () => {
 		["no zone ID", { ...good, zone_id: undefined }],
 	])("refuses %s", (_name, value) => {
 		expect(cloudflareDomain.safeParse(value).success).toBe(false);
+	});
+});
+
+describe("fleetDefault", () => {
+	const good = {
+		domain: "example.com",
+		host_prefix: "",
+		account_id: ID,
+		zone_id: ID,
+	};
+
+	test("takes the CLI's shape, with or without a host prefix", () => {
+		expect(fleetDefault.parse(good)).toEqual(good);
+		expect(fleetDefault.parse({ ...good, host_prefix: "fleet-" })).toEqual({
+			...good,
+			host_prefix: "fleet-",
+		});
+	});
+
+	test("refuses a bad host prefix", () => {
+		expect(
+			fleetDefault.safeParse({ ...good, host_prefix: "a.b" }).success,
+		).toBe(false);
 	});
 });

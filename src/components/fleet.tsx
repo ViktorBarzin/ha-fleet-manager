@@ -1,4 +1,5 @@
 /** Small pieces the fleet pages share. Client-safe. */
+import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
 import type { RequestState, RunStatus } from "#/lib/fleet";
@@ -154,5 +155,18 @@ export function Field({
 				</span>
 			) : null}
 		</div>
+	);
+}
+
+/** A Request was queued: where to follow it. */
+export function Queued({ text }: { text: string }) {
+	return (
+		<output className="text-sm text-muted-foreground" data-testid="queued">
+			{text} Follow it in{" "}
+			<Link to="/history" className="underline">
+				History
+			</Link>
+			.
+		</output>
 	);
 }

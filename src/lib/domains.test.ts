@@ -1,13 +1,19 @@
 import { describe, expect, test } from "bun:test";
 
 import {
-	canUse,
+	boxHostname,
+	canMoveBox,
+	canSetDefault,
+	defaultOptionLabel,
 	domainLabel,
 	domainRefusal,
-	initialPick,
+	hostname,
+	initialDefaultPick,
+	ownDomainRefusal,
 	prefixFor,
+	SITE_PLACEHOLDER,
 } from "./domains";
-import type { CloudflareDomain, ConnectionView } from "./fleet";
+import type { CloudflareDomain, DomainChoice } from "./fleet";
 
 const ID = "0123456789abcdef0123456789abcdef";
 
@@ -15,13 +21,9 @@ function zone(domain: string, status = "active"): CloudflareDomain {
 	return { domain, status, account_id: ID, zone_id: ID };
 }
 
-const current: ConnectionView = {
-	slot: "a",
-	state: "current",
+const fleetDefault: DomainChoice = {
 	domain: "b.example",
 	host_prefix: "fleet-",
-	account_id: ID,
-	zone_id: ID,
 };
 
 const DOMAINS = [
@@ -29,6 +31,48 @@ const DOMAINS = [
 	zone("b.example"),
 	zone("c.example"),
 ];
+
+describe("hostname", () => {
+	test("is the prefix, the slug and the domain", () => {
+		expect(hostname(fleetDefault, "site-1")).toBe("fleet-site-1.b.example");
+		expect(hostname({ domain: "c.example", host_prefix: "" }, "site-1")).toBe(
+			"site-1.c.example",
+		);
+		expect(hostname(fleetDefault, SITE_PLACEHOLDER)).toBe(
+			"fleet-<site>.b.example",
+		);
+	});
+});
+
+describe("boxHostname", () => {
+	test("an own domain wins over the fleet default", () => {
+		expect(
+			boxHostname({ domain: "c.example", host_prefix: "" }, fleetDefault, "s1"),
+		).toBe("s1.c.example");
+	});
+
+	test("with none, the fleet default; with no default either, nothing", () => {
+		expect(boxHostname(null, fleetDefault, "s1")).toBe("fleet-s1.b.example");
+		expect(boxHostname(null, null, "s1")).toBeNull();
+	});
+});
+
+describe("defaultOptionLabel", () => {
+	test("names the hostname the Box gets from the default", () => {
+		expect(defaultOptionLabel(fleetDefault, "site-1")).toBe(
+			"Fleet default (fleet-site-1.b.example)",
+		);
+		expect(defaultOptionLabel(fleetDefault, "")).toBe(
+			"Fleet default (fleet-<site>.b.example)",
+		);
+	});
+
+	test("says when there is no default yet", () => {
+		expect(defaultOptionLabel(null, "site-1")).toBe(
+			"Fleet default (not set yet)",
+		);
+	});
+});
 
 describe("domainLabel", () => {
 	test("an active domain is its name", () => {
@@ -47,100 +91,153 @@ describe("domainLabel", () => {
 
 describe("prefixFor", () => {
 	test("the current prefix on the current domain, else none", () => {
-		expect(prefixFor("b.example", current)).toBe("fleet-");
-		expect(prefixFor("c.example", current)).toBe("");
+		expect(prefixFor("b.example", fleetDefault)).toBe("fleet-");
+		expect(prefixFor("c.example", fleetDefault)).toBe("");
 		expect(prefixFor("b.example", null)).toBe("");
 	});
 });
 
-describe("initialPick", () => {
-	test("the current domain and prefix when listed", () => {
-		expect(initialPick(DOMAINS, current)).toEqual({
-			domain: "b.example",
-			host_prefix: "fleet-",
-		});
+describe("initialDefaultPick", () => {
+	test("the fleet default when listed", () => {
+		expect(initialDefaultPick(DOMAINS, fleetDefault)).toEqual(fleetDefault);
 	});
 
 	test("else the first active domain, with no prefix", () => {
-		expect(initialPick(DOMAINS, null)).toEqual({
+		expect(initialDefaultPick(DOMAINS, null)).toEqual({
 			domain: "b.example",
 			host_prefix: "",
 		});
 		expect(
-			initialPick(DOMAINS, { ...current, domain: "gone.example" }),
+			initialDefaultPick(DOMAINS, { domain: "gone.example", host_prefix: "x" }),
 		).toEqual({ domain: "b.example", host_prefix: "" });
 	});
 
 	test("else the first domain, and nothing in an empty list", () => {
-		expect(initialPick([zone("a.example", "pending")], null)).toEqual({
+		expect(initialDefaultPick([zone("a.example", "pending")], null)).toEqual({
 			domain: "a.example",
 			host_prefix: "",
 		});
-		expect(initialPick([], current)).toEqual({ domain: "", host_prefix: "" });
+		expect(initialDefaultPick([], null)).toEqual({
+			domain: "",
+			host_prefix: "",
+		});
 	});
 });
 
 describe("domainRefusal", () => {
 	test("takes an active listed domain with a valid or empty prefix", () => {
 		expect(
-			domainRefusal({ domain: "c.example", host_prefix: "" }, DOMAINS),
+			domainRefusal({ domain: "b.example", host_prefix: "" }, DOMAINS),
 		).toBeNull();
 		expect(
-			domainRefusal({ domain: "c.example", host_prefix: "fleet-" }, DOMAINS),
+			domainRefusal({ domain: "c.example", host_prefix: "box-1" }, DOMAINS),
 		).toBeNull();
 	});
 
 	test.each([
 		[
-			"a domain not listed",
-			{ domain: "d.example", host_prefix: "" },
-			"d.example is not a domain the fleet's Cloudflare login sees",
+			"an unlisted domain",
+			{ domain: "x.example", host_prefix: "" },
+			"x.example is not a domain the fleet's Cloudflare key sees",
 		],
 		[
-			"a domain not active",
+			"a pending domain",
 			{ domain: "a.example", host_prefix: "" },
 			"a.example is not active on Cloudflare yet",
 		],
 		[
 			"a prefix that starts with a dash",
-			{ domain: "c.example", host_prefix: "-x" },
+			{ domain: "b.example", host_prefix: "-x" },
 			"The host prefix takes letters, digits and dashes, and starts with a letter or digit.",
 		],
 		[
 			"a prefix with a dot",
-			{ domain: "c.example", host_prefix: "a.b" },
+			{ domain: "b.example", host_prefix: "a.b" },
 			"The host prefix takes letters, digits and dashes, and starts with a letter or digit.",
 		],
 	])("refuses %s", (_name, pick, reason) => {
 		expect(domainRefusal(pick, DOMAINS)).toBe(reason);
 	});
+
+	test("following the default needs no listed domain", () => {
+		expect(ownDomainRefusal(null, [])).toBeNull();
+		expect(
+			ownDomainRefusal({ domain: "a.example", host_prefix: "" }, DOMAINS),
+		).toBe("a.example is not active on Cloudflare yet");
+	});
 });
 
-describe("canUse", () => {
-	test("not while the pick is the current domain and prefix", () => {
-		expect(
-			canUse({ domain: "b.example", host_prefix: "fleet-" }, DOMAINS, current),
-		).toBe(false);
+describe("canSetDefault", () => {
+	test("not while the pick is the current default", () => {
+		expect(canSetDefault(fleetDefault, DOMAINS, fleetDefault)).toBe(false);
 	});
 
-	test("the current domain with another prefix, or another active domain", () => {
+	test("the default's domain with another prefix, or another active domain", () => {
 		expect(
-			canUse({ domain: "b.example", host_prefix: "" }, DOMAINS, current),
+			canSetDefault(
+				{ domain: "b.example", host_prefix: "" },
+				DOMAINS,
+				fleetDefault,
+			),
 		).toBe(true);
 		expect(
-			canUse({ domain: "c.example", host_prefix: "" }, DOMAINS, current),
+			canSetDefault(
+				{ domain: "c.example", host_prefix: "fleet-" },
+				DOMAINS,
+				fleetDefault,
+			),
 		).toBe(true);
-		expect(
-			canUse({ domain: "b.example", host_prefix: "" }, DOMAINS, null),
-		).toBe(true);
+		expect(canSetDefault(fleetDefault, DOMAINS, null)).toBe(true);
 	});
 
 	test("not for a domain that is not active, or a bad prefix", () => {
 		expect(
-			canUse({ domain: "a.example", host_prefix: "" }, DOMAINS, current),
+			canSetDefault({ domain: "a.example", host_prefix: "" }, DOMAINS, null),
 		).toBe(false);
 		expect(
-			canUse({ domain: "c.example", host_prefix: "-x" }, DOMAINS, current),
+			canSetDefault({ domain: "c.example", host_prefix: "a." }, DOMAINS, null),
+		).toBe(false);
+	});
+});
+
+describe("canMoveBox", () => {
+	const follower = {
+		follows_default: true,
+		domain: "b.example",
+		host_prefix: "fleet-",
+	};
+	const own = { follows_default: false, domain: "c.example", host_prefix: "" };
+
+	test("a Box that follows the default can take an own domain, even the default's", () => {
+		expect(canMoveBox(null, DOMAINS, follower)).toBe(false);
+		expect(
+			canMoveBox({ domain: "c.example", host_prefix: "" }, DOMAINS, follower),
+		).toBe(true);
+		expect(
+			canMoveBox(
+				{ domain: "b.example", host_prefix: "fleet-" },
+				DOMAINS,
+				follower,
+			),
+		).toBe(true);
+	});
+
+	test("a Box with its own domain can go back to the default, or change it", () => {
+		expect(canMoveBox(null, DOMAINS, own)).toBe(true);
+		expect(
+			canMoveBox({ domain: "c.example", host_prefix: "" }, DOMAINS, own),
+		).toBe(false);
+		expect(
+			canMoveBox({ domain: "c.example", host_prefix: "box-" }, DOMAINS, own),
+		).toBe(true);
+	});
+
+	test("never to a domain that is not active, or with a bad prefix", () => {
+		expect(
+			canMoveBox({ domain: "a.example", host_prefix: "" }, DOMAINS, follower),
+		).toBe(false);
+		expect(
+			canMoveBox({ domain: "c.example", host_prefix: "-" }, DOMAINS, follower),
 		).toBe(false);
 	});
 });

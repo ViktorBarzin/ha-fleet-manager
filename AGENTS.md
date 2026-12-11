@@ -231,14 +231,16 @@ together:
   web app parses a Request with them before it inserts it, and the worker
   parses the stored row again before it runs it.
 - The worker (`src/worker`, entry `src/entrypoints/worker.ts`) runs the CLI
-  with no shell and every secret on stdin, and erases `SECRET_ARGS`
-  (`src/lib/fleet.ts`: an old Save connection's API token, an old
-  connect's OAuth code and verifier, and an old Save Cloudflare app row's
-  client secret)
-  from a Request's args when it ends. The History never shows them.
+  with no shell. No Request kind carries a secret; one that ever does goes
+  on stdin, never into argv or the stored args.
+- A Box follows the fleet default domain or has its own
+  (`src/lib/domains.ts` holds the rules the pages and the server share).
+  The worker caches `homelab fleet domain list --json` in `domain_list`; no
+  row means not read yet, and every page that shows domains renders that
+  state instead of failing.
 - Words in the UI follow the fleet glossary: Site, Box, Service tag,
-  Enrollment, Run, Release, Connection, Move, Rotation, Request, Fleet admin,
-  Installer login.
+  Enrollment, Run, Release, Rotation, Request, Fleet admin, Installer login,
+  fleet default.
 - jsonb columns use the `jsonb` helper in `schema.server.ts`, not Drizzle's:
   Drizzle's stores a JSON string through Bun SQL.
 - This repo is public: no client names, client domains, addresses or

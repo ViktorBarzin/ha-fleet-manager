@@ -167,11 +167,16 @@ function HowPage() {
 						Cloudflare login as an Administrator.
 					</li>
 					<li>
-						Once Viktor accepts, the domain appears on{" "}
+						Once Viktor accepts, the domain appears in the lists. It can be
+						picked once Cloudflare shows it as active.
+					</li>
+					<li>
+						Give it to one Box on that Box's page, or make it the fleet default
+						on{" "}
 						<Link to="/connections" className="underline">
 							Connections
 						</Link>
-						. Pick it there when Cloudflare shows it as active.
+						. Every Box without a domain of its own follows the default.
 					</li>
 				</ol>
 			</Section>

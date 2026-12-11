@@ -1,19 +1,24 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
 import { type FormEvent, useState } from "react";
 
+import { BoxDomainFields } from "#/components/domain-picker";
 import { ErrorNote, Field, Section } from "#/components/fleet";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import {
 	DEFAULT_TIMEZONE,
+	type DomainChoice,
 	type EnrollInput,
 	enrollInput,
 	MAX_LOCATION,
+	type PlanInput,
 	planInput,
+	SLUG_RE,
 } from "#/lib/fleet";
-import { enrollSite, planSite } from "#/server/fleet.functions";
+import { fleetKeys } from "#/lib/query-keys";
+import { enrollSite, getDomains, planSite } from "#/server/fleet.functions";
 
 /**
  * Enroll a Box for a Site: allow-list its Service tag so it installs itself
@@ -23,7 +28,7 @@ export const Route = createFileRoute("/_fleet/enroll")({
 	component: EnrollPage,
 });
 
-type Form = Record<keyof EnrollInput, string>;
+type Form = Record<Exclude<keyof EnrollInput, "own_domain">, string>;
 const EMPTY: Form = {
 	slug: "",
 	service_tag: "",
@@ -34,20 +39,29 @@ const EMPTY: Form = {
 
 function EnrollPage() {
 	const [form, setForm] = useState<Form>(EMPTY);
+	// Null: the Box follows the fleet default.
+	const [ownDomain, setOwnDomain] = useState<DomainChoice | null>(null);
 	const [errors, setErrors] = useState<Partial<Record<keyof Form, string>>>({});
+	const domains = useQuery({
+		queryKey: fleetKeys.domains,
+		queryFn: () => getDomains(),
+	});
 	// An empty Service tag saves the Site as planned; the tag comes later.
 	const enroll = useMutation({
 		mutationFn: async (
 			data:
 				| { planned: false; input: EnrollInput }
-				| { planned: true; input: Omit<EnrollInput, "service_tag"> },
+				| { planned: true; input: PlanInput },
 		) => {
 			const headers = { [CLIENT_ID_HEADER]: clientId() };
 			if (data.planned) await planSite({ data: data.input, headers });
 			else await enrollSite({ data: data.input, headers });
 			return { slug: data.input.slug, planned: data.planned };
 		},
-		onSuccess: () => setForm(EMPTY),
+		onSuccess: () => {
+			setForm(EMPTY);
+			setOwnDomain(null);
+		},
 	});
 
 	function set(field: keyof Form, value: string) {
@@ -58,20 +72,23 @@ function EnrollPage() {
 	function submit(event: FormEvent) {
 		event.preventDefault();
 		const planned = form.service_tag.trim() === "";
+		const values = { ...form, own_domain: ownDomain };
 		const parsed = planned
-			? planInput.safeParse(form)
-			: enrollInput.safeParse(form);
+			? planInput.safeParse(values)
+			: enrollInput.safeParse(values);
 		if (!parsed.success) {
 			const next: Partial<Record<keyof Form, string>> = {};
 			for (const issue of parsed.error.issues) {
-				const field = issue.path[0] as keyof Form;
-				next[field] ??= issue.message;
+				// The domain fields show their own errors.
+				const field = issue.path[0];
+				if (field !== "own_domain") next[field as keyof Form] ??= issue.message;
 			}
 			setErrors(next);
 			return;
 		}
-		if (planned) enroll.mutate({ planned: true, input: planInput.parse(form) });
-		else enroll.mutate({ planned: false, input: enrollInput.parse(form) });
+		if (planned)
+			enroll.mutate({ planned: true, input: planInput.parse(values) });
+		else enroll.mutate({ planned: false, input: enrollInput.parse(values) });
 	}
 
 	return (
@@ -150,6 +167,22 @@ function EnrollPage() {
 							aria-invalid={Boolean(errors.timezone)}
 						/>
 					</Field>
+					<BoxDomainFields
+						value={ownDomain}
+						onChange={setOwnDomain}
+						available={domains.data?.available ?? []}
+						fleetDefault={domains.data?.default ?? null}
+						slug={SLUG_RE.test(form.slug) ? form.slug : ""}
+					/>
+					{domains.data === null ? (
+						<p
+							className="text-xs text-muted-foreground"
+							data-testid="not-loaded"
+						>
+							The domain list is not loaded yet, so the Box follows the fleet
+							default.
+						</p>
+					) : null}
 					<Button
 						type="submit"
 						className="self-start"

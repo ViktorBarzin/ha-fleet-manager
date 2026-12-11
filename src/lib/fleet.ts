@@ -11,35 +11,23 @@ export const SERVICE_TAG_RE = /^[A-Z0-9]{5,20}$/;
 export const PROFILE_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const MAX_LOCATION = 500;
 export const DEFAULT_TIMEZONE = "Europe/Sofia";
-/** A Connection's domain: lower-case DNS labels with a dot. */
+/** A domain: lower-case DNS labels with a dot. */
 export const DOMAIN_RE =
 	/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-/** Put in front of the slug in a site hostname; may be empty, never a dot. */
-export const HOST_PREFIX_RE = /^[a-z0-9-]{0,30}$/;
-/** The host prefix of Use domain: as above, and it starts with a letter or digit. */
-export const USE_DOMAIN_HOST_PREFIX_RE = /^([a-z0-9][a-z0-9-]{0,29})?$/;
+/** Put in front of the slug in a Box's hostname: empty, or a letter or digit then letters, digits and dashes. */
+export const HOST_PREFIX_RE = /^([a-z0-9][a-z0-9-]{0,29})?$/;
 /** Cloudflare account and zone IDs. */
 export const CLOUDFLARE_ID_RE = /^[a-f0-9]{32}$/;
-export const API_TOKEN_RE = /^[A-Za-z0-9_-]{20,200}$/;
 export const RELEASE_RE = /^[a-f0-9]{40}$/;
 
-/**
- * Every kind the History may show. `save-cloudflare-app` and `connect` no
- * longer run (infra set the fleet's Cloudflare app; the fleet's own
- * Cloudflare token now lists the domains): old rows keep their label, and
- * parseRequest refuses them.
- */
+/** Every kind this release runs. The History may hold older kinds too (kindLabel). */
 export const REQUEST_KINDS = [
 	"enroll",
 	"remove",
 	"run",
 	"rotate",
-	"move",
-	"save-connection",
-	"promote-connection",
-	"save-cloudflare-app",
-	"connect",
-	"use-domain",
+	"default-domain",
+	"site-domain",
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -59,8 +47,18 @@ export function isTimeZone(value: string): boolean {
 
 const slug = z.string().regex(SLUG_RE, "a short neutral code: a-z, 0-9, -");
 const domain = z.string().regex(DOMAIN_RE, "a domain such as example.com");
+const hostPrefix = z
+	.string()
+	.regex(
+		HOST_PREFIX_RE,
+		"letters, digits and dashes, starting with a letter or digit",
+	);
 
-/** The Enroll form. The Service tag is upper-cased first, as the CLI does. */
+/** A domain and host prefix: a Box is reached at `<host_prefix><slug>.<domain>`. */
+export const domainChoice = z.object({ domain, host_prefix: hostPrefix });
+export type DomainChoice = z.infer<typeof domainChoice>;
+
+/** The Enroll form. The Service tag is upper-cased first, as the CLI does. `own_domain` null follows the fleet default. */
 export const enrollInput = z.object({
 	slug,
 	service_tag: z
@@ -73,6 +71,7 @@ export const enrollInput = z.object({
 	timezone: z
 		.string()
 		.refine(isTimeZone, "an IANA time zone such as Europe/Sofia"),
+	own_domain: domainChoice.nullable(),
 });
 export type EnrollInput = z.infer<typeof enrollInput>;
 
@@ -87,63 +86,46 @@ export interface PlanView {
 	profile: string;
 	location: string;
 	timezone: string;
+	/** Null: the Box follows the fleet default. */
+	ownDomain: DomainChoice | null;
 	createdBy: string;
 	createdAt: string;
 }
 
-export const saveConnectionInput = z.object({
-	domain,
-	host_prefix: z
-		.string()
-		.regex(HOST_PREFIX_RE, "letters, digits and dashes, no dot"),
-	account_id: z.string().regex(CLOUDFLARE_ID_RE, "32 hex characters"),
-	zone_id: z.string().regex(CLOUDFLARE_ID_RE, "32 hex characters"),
-	api_token: z.string().regex(API_TOKEN_RE, "a Cloudflare API token"),
-});
-export type SaveConnectionInput = z.infer<typeof saveConnectionInput>;
-
-/** Use domain: reach the Boxes at `<host_prefix><site>.<domain>`, a domain the fleet's Cloudflare login sees. */
-export const useDomainInput = z.object({
-	domain,
-	host_prefix: z
-		.string()
-		.regex(USE_DOMAIN_HOST_PREFIX_RE, "letters, digits and dashes, no dot"),
-});
-export type UseDomainInput = z.infer<typeof useDomainInput>;
-
 /**
- * The arguments a Request may hold only until it ends: the worker erases
- * them from the row, and the History never shows them. `client_secret` is
- * an old Save Cloudflare app row's; `code` and `code_verifier` an old
- * connect's.
- */
-export const SECRET_ARGS = [
-	"api_token",
-	"client_secret",
-	"code",
-	"code_verifier",
-] as const;
-
-/**
- * One Request, parsed. `slug: null` on run and move means every Site. A
- * Request that already ran has none of its SECRET_ARGS: the worker erased
- * them, so it no longer parses.
+ * One Request, parsed. `slug: null` on run means every Site. `own_domain`
+ * null follows the fleet default.
  */
 export type FleetRequest =
 	| ({ kind: "enroll" } & EnrollInput)
 	| { kind: "remove"; slug: string }
 	| { kind: "run"; slug: string | null }
 	| { kind: "rotate"; slug: string }
-	| { kind: "move"; slug: string | null; domain: string }
-	| ({ kind: "save-connection" } & SaveConnectionInput)
-	| { kind: "promote-connection" }
-	| ({ kind: "use-domain" } & UseDomainInput);
+	| { kind: "default-domain"; choice: DomainChoice }
+	| { kind: "site-domain"; slug: string; own_domain: DomainChoice | null };
 
 const empty = z.object({}).strict();
-const enrollArgs = enrollInput.omit({ slug: true }).strict();
-const moveArgs = z.object({ domain }).strict();
-const saveConnectionArgs = saveConnectionInput.strict();
-const useDomainArgs = useDomainInput.strict();
+/** An own domain in stored args: `domain` and `host_prefix` both, or neither. */
+const ownDomainArgs = {
+	domain: domain.optional(),
+	host_prefix: hostPrefix.optional(),
+};
+const enrollArgs = enrollInput
+	.omit({ slug: true, own_domain: true })
+	.extend(ownDomainArgs)
+	.strict();
+const siteDomainArgs = z.object(ownDomainArgs).strict();
+const defaultDomainArgs = domainChoice.strict();
+
+function ownDomainOf(args: {
+	domain?: string | undefined;
+	host_prefix?: string | undefined;
+}): DomainChoice | null | "half" {
+	if (args.domain === undefined && args.host_prefix === undefined) return null;
+	if (args.domain === undefined || args.host_prefix === undefined)
+		return "half";
+	return { domain: args.domain, host_prefix: args.host_prefix };
+}
 
 export type ParseResult =
 	| { ok: true; request: FleetRequest }
@@ -160,6 +142,8 @@ function argsError(kind: RequestKind, error: z.ZodError): ParseResult {
 	return { ok: false, reason: `bad arguments for ${kind}: ${issues}` };
 }
 
+const HALF_DOMAIN = "domain and host_prefix go together";
+
 /**
  * A stored Request (kind, slug, args) back into a FleetRequest, or why not.
  * The web app runs it before it inserts a row, the worker before it runs one.
@@ -173,15 +157,23 @@ export function parseRequest(
 	if (slugValue !== null && !SLUG_RE.test(slugValue))
 		return { ok: false, reason: `slug "${slugValue}" is not valid` };
 	const raw = args ?? {};
-	const namesNoSite = (): ParseResult | null =>
-		slugValue !== null ? { ok: false, reason: `${kind} names no site` } : null;
 	switch (kind) {
 		case "enroll": {
 			const parsed = enrollArgs.safeParse(raw);
 			if (!parsed.success) return argsError(kind, parsed.error);
 			if (slugValue === null)
 				return { ok: false, reason: `${kind} needs a site` };
-			return { ok: true, request: { kind, slug: slugValue, ...parsed.data } };
+			const { domain: _d, host_prefix: _p, ...rest } = parsed.data;
+			const own = ownDomainOf(parsed.data);
+			if (own === "half")
+				return {
+					ok: false,
+					reason: `bad arguments for ${kind}: ${HALF_DOMAIN}`,
+				};
+			return {
+				ok: true,
+				request: { kind, slug: slugValue, ...rest, own_domain: own },
+			};
 		}
 		case "remove":
 		case "rotate": {
@@ -196,48 +188,36 @@ export function parseRequest(
 			if (!parsed.success) return argsError(kind, parsed.error);
 			return { ok: true, request: { kind, slug: slugValue } };
 		}
-		case "move": {
-			const parsed = moveArgs.safeParse(raw);
+		case "default-domain": {
+			if (slugValue !== null)
+				return { ok: false, reason: `${kind} names no site` };
+			const parsed = defaultDomainArgs.safeParse(raw);
 			if (!parsed.success) return argsError(kind, parsed.error);
+			return { ok: true, request: { kind, choice: parsed.data } };
+		}
+		case "site-domain": {
+			if (slugValue === null)
+				return { ok: false, reason: `${kind} needs a site` };
+			const parsed = siteDomainArgs.safeParse(raw);
+			if (!parsed.success) return argsError(kind, parsed.error);
+			const own = ownDomainOf(parsed.data);
+			if (own === "half")
+				return {
+					ok: false,
+					reason: `bad arguments for ${kind}: ${HALF_DOMAIN}`,
+				};
 			return {
 				ok: true,
-				request: { kind, slug: slugValue, domain: parsed.data.domain },
+				request: { kind, slug: slugValue, own_domain: own },
 			};
-		}
-		case "save-connection": {
-			const refused = namesNoSite();
-			if (refused) return refused;
-			const parsed = saveConnectionArgs.safeParse(raw);
-			if (!parsed.success) return argsError(kind, parsed.error);
-			return { ok: true, request: { kind, ...parsed.data } };
-		}
-		case "promote-connection": {
-			const refused = namesNoSite();
-			if (refused) return refused;
-			const parsed = empty.safeParse(raw);
-			if (!parsed.success) return argsError(kind, parsed.error);
-			return { ok: true, request: { kind } };
-		}
-		case "save-cloudflare-app":
-			return {
-				ok: false,
-				reason:
-					"Save Cloudflare app no longer runs: infra sets the fleet's Cloudflare app (stacks/cloudflared)",
-			};
-		case "connect":
-			return {
-				ok: false,
-				reason:
-					"Cloudflare sign-in was removed; pick the domain on Connections",
-			};
-		case "use-domain": {
-			const refused = namesNoSite();
-			if (refused) return refused;
-			const parsed = useDomainArgs.safeParse(raw);
-			if (!parsed.success) return argsError(kind, parsed.error);
-			return { ok: true, request: { kind, ...parsed.data } };
 		}
 	}
+}
+
+function ownDomainColumns(own: DomainChoice | null): Record<string, string> {
+	return own === null
+		? {}
+		: { domain: own.domain, host_prefix: own.host_prefix };
 }
 
 /** A FleetRequest as the three stored columns. */
@@ -248,29 +228,21 @@ export function requestColumns(request: FleetRequest): {
 } {
 	switch (request.kind) {
 		case "enroll": {
-			const { kind, slug, ...args } = request;
-			return { kind, slug, args };
+			const { kind, slug, own_domain, ...args } = request;
+			return { kind, slug, args: { ...args, ...ownDomainColumns(own_domain) } };
 		}
 		case "remove":
 		case "rotate":
 		case "run":
 			return { kind: request.kind, slug: request.slug, args: {} };
-		case "move":
+		case "default-domain":
+			return { kind: request.kind, slug: null, args: { ...request.choice } };
+		case "site-domain":
 			return {
 				kind: request.kind,
 				slug: request.slug,
-				args: { domain: request.domain },
+				args: ownDomainColumns(request.own_domain),
 			};
-		case "save-connection": {
-			const { kind, ...args } = request;
-			return { kind, slug: null, args };
-		}
-		case "promote-connection":
-			return { kind: request.kind, slug: null, args: {} };
-		case "use-domain": {
-			const { kind, ...args } = request;
-			return { kind, slug: null, args };
-		}
 	}
 }
 
@@ -295,10 +267,17 @@ export const siteStatus = z.object({
 		.string()
 		.max(253)
 		.regex(/^[a-z0-9.-]*$/),
-	connection: z
+	/** The domain the Box is reached on now; may be empty while it has none. */
+	domain: z
 		.string()
 		.max(253)
 		.regex(/^[a-z0-9.-]*$/),
+	host_prefix: z
+		.string()
+		.max(30)
+		.regex(/^[a-z0-9-]*$/),
+	/** True when the Box has no domain of its own and follows the fleet default. */
+	follows_default: z.boolean(),
 	online: z.boolean(),
 	last_seen: z.string().max(40).nullable(),
 	run: runStatus.nullable(),
@@ -306,21 +285,10 @@ export const siteStatus = z.object({
 });
 export type SiteStatus = z.infer<typeof siteStatus>;
 
-/** One element of `homelab fleet connection list --json` (never the token). */
-export const connectionView = z.object({
-	slot: z.enum(["a", "b"]),
-	state: z.enum(["current", "next", "empty"]),
-	domain: z.string().max(253),
-	host_prefix: z.string().max(30),
-	account_id: z.string().max(64),
-	zone_id: z.string().max(64),
-});
-export type ConnectionView = z.infer<typeof connectionView>;
-
 /**
- * One element of `homelab fleet connection domains --json`: a domain the
- * fleet's Cloudflare login sees. `status` is Cloudflare's zone status; only
- * `active` can be used.
+ * One element of `available` in `homelab fleet domain list --json`: a
+ * domain the fleet's Cloudflare key sees. `status` is Cloudflare's zone
+ * status; only `active` can be chosen.
  */
 export const cloudflareDomain = z.object({
 	domain,
@@ -330,9 +298,19 @@ export const cloudflareDomain = z.object({
 });
 export type CloudflareDomain = z.infer<typeof cloudflareDomain>;
 
-/** The hostname a Site gets on a Connection, as the CLI builds it. */
-export function siteHostname(connection: ConnectionView, slug: string): string {
-	return `${connection.host_prefix}${slug}.${connection.domain}`;
+/** `default` in `homelab fleet domain list --json`: where Boxes that follow the default are reached. */
+export const fleetDefault = z.object({
+	domain,
+	host_prefix: hostPrefix,
+	account_id: z.string().regex(CLOUDFLARE_ID_RE),
+	zone_id: z.string().regex(CLOUDFLARE_ID_RE),
+});
+export type FleetDefault = z.infer<typeof fleetDefault>;
+
+/** `homelab fleet domain list --json`, parsed: `available` sorted by domain. */
+export interface DomainList {
+	default: FleetDefault | null;
+	available: CloudflareDomain[];
 }
 
 /** The first 7 characters of a Release, as git shows it. */
@@ -346,10 +324,11 @@ export const KIND_LABELS: Record<RequestKind, string> = {
 	remove: "Remove",
 	run: "Run",
 	rotate: "Rotate tunnel",
-	move: "Move",
-	"save-connection": "Save connection",
-	"promote-connection": "Promote connection",
-	"save-cloudflare-app": "Save Cloudflare app",
-	connect: "Connect Cloudflare",
-	"use-domain": "Use domain",
+	"default-domain": "Set fleet default",
+	"site-domain": "Set Box domain",
 };
+
+/** A stored kind's label; a kind an older release ran shows as stored. */
+export function kindLabel(kind: string): string {
+	return isKind(kind) ? KIND_LABELS[kind] : kind;
+}

@@ -10,12 +10,11 @@ import { CLIENT_ID_HEADER } from "@viktorbarzin/realtime/client";
 import { sanitizeClientId } from "@viktorbarzin/realtime/server";
 import { z } from "zod";
 import {
-	DOMAIN_RE,
+	domainChoice,
 	enrollInput,
 	type FleetRequest,
 	planInput,
 	SLUG_RE,
-	useDomainInput,
 } from "#/lib/fleet";
 import type { BootEntry } from "#/lib/stages";
 import { bootEntries, enrollmentEvents } from "./boot.server";
@@ -25,12 +24,12 @@ import {
 	deletePlan,
 	type EnrollState,
 	enqueue,
+	enqueueDefaultDomain,
 	enqueueEnroll,
-	enqueueUseDomain,
+	enqueueSiteDomain,
 	getPlan,
 	getSite,
 	latestEnrolls,
-	listConnections,
 	listDomains,
 	listPlans,
 	listRequests,
@@ -111,11 +110,10 @@ export const getSitePage = createServerFn({ method: "GET" })
 	.handler(async ({ data }) => {
 		await fleetAdmin();
 		const db = pool.getDb();
-		const [site, plan, history, connections, enrolls] = await Promise.all([
+		const [site, plan, history, enrolls] = await Promise.all([
 			getSite(db, data.slug),
 			getPlan(db, data.slug),
 			listRequests(db, { limit: 20, slug: data.slug }),
-			listConnections(db),
 			latestEnrolls(db, [data.slug]),
 		]);
 		return {
@@ -123,7 +121,6 @@ export const getSitePage = createServerFn({ method: "GET" })
 			plan: plan ? planView(plan) : null,
 			enroll: enrolls.get(data.slug) ?? null,
 			history,
-			connections,
 		};
 	});
 
@@ -162,14 +159,7 @@ export const getHistory = createServerFn({ method: "GET" }).handler(
 	},
 );
 
-export const getConnections = createServerFn({ method: "GET" }).handler(
-	async () => {
-		await fleetAdmin();
-		return listConnections(pool.getDb());
-	},
-);
-
-/** The domains the fleet's Cloudflare login sees, as the worker last stored them. */
+/** The fleet default and the domains the fleet's Cloudflare key sees; null before the worker's first read. */
 export const getDomains = createServerFn({ method: "GET" }).handler(
 	async () => {
 		await fleetAdmin();
@@ -177,12 +167,28 @@ export const getDomains = createServerFn({ method: "GET" }).handler(
 	},
 );
 
-/** Use an active domain the fleet's Cloudflare login sees: queues use-domain. */
-export const chooseDomain = createServerFn({ method: "POST" })
-	.validator(useDomainInput)
+/** Set the fleet default to an active domain: queues default-domain. */
+export const setDefaultDomain = createServerFn({ method: "POST" })
+	.validator(domainChoice)
 	.handler(async ({ data }) => {
 		const { who, source } = await caller();
-		return { id: await enqueueUseDomain(pool.getDb(), who, data, source) };
+		return { id: await enqueueDefaultDomain(pool.getDb(), who, data, source) };
+	});
+
+/** Move one Box to its own active domain, or back to the fleet default (null): queues site-domain. */
+export const setSiteDomain = createServerFn({ method: "POST" })
+	.validator(z.object({ slug, own_domain: domainChoice.nullable() }))
+	.handler(async ({ data }) => {
+		const { who, source } = await caller();
+		return {
+			id: await enqueueSiteDomain(
+				pool.getDb(),
+				who,
+				data.slug,
+				data.own_domain,
+				source,
+			),
+		};
 	});
 
 export const runNow = createServerFn({ method: "POST" })
@@ -192,14 +198,6 @@ export const runNow = createServerFn({ method: "POST" })
 export const rotateTunnel = createServerFn({ method: "POST" })
 	.validator(z.object({ slug }))
 	.handler(({ data }) => queue({ kind: "rotate", slug: data.slug }));
-
-export const moveSite = createServerFn({ method: "POST" })
-	.validator(
-		z.object({ slug: slug.nullable(), domain: z.string().regex(DOMAIN_RE) }),
-	)
-	.handler(({ data }) =>
-		queue({ kind: "move", slug: data.slug, domain: data.domain }),
-	);
 
 /** Remove needs the slug typed again, and the Box powered off first. */
 export const removeSite = createServerFn({ method: "POST" })
@@ -240,6 +238,7 @@ export const enrollPlanned = createServerFn({ method: "POST" })
 			profile: plan.profile,
 			location: plan.location,
 			timezone: plan.timezone,
+			own_domain: planView(plan).ownDomain,
 		});
 		return { id: await enqueueEnroll(db, who, input, source) };
 	});
@@ -252,10 +251,6 @@ export const dropPlan = createServerFn({ method: "POST" })
 		await deletePlan(pool.getDb(), data.slug, source);
 		return { slug: data.slug };
 	});
-
-export const promoteConnection = createServerFn({ method: "POST" }).handler(
-	() => queue({ kind: "promote-connection" }),
-);
 
 let vault: { key: string; reader: VaultReader } | null = null;
 function vaultReader(): VaultReader | null {

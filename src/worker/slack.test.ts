@@ -11,7 +11,9 @@ function site(over: Partial<SiteStatus> = {}): SiteStatus {
 		slug: "site-1",
 		serial: "ABC1234",
 		hostname: "fleet-site-1.example.com",
-		connection: "example.com",
+		domain: "example.com",
+		host_prefix: "fleet-",
+		follows_default: true,
 		online: true,
 		last_seen: "2026-12-09T10:00:00Z",
 		run: {

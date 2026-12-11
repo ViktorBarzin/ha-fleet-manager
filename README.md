@@ -3,14 +3,15 @@
 The web page where Fleet admins enroll, watch and update the Home Assistant
 Boxes at client Sites, at `ha-fleet.viktorbarzin.me`. The words follow the
 fleet glossary (`ha-fleet/fleet` `GLOSSARY.md`): Site, Box, Service tag,
-Enrollment, Run, Release, Connection, Move, Rotation, Request.
+Enrollment, Run, Release, Rotation, Request, plus the fleet default and a
+Box's own domain (below).
 
 It is two processes from one repo, on the default app stack (ADR-0001):
 
 | process | image | does |
 |---|---|---|
 | web app | `ghcr.io/viktorbarzin/ha-fleet-manager` (`Dockerfile`) | Authentik sign-in for the `HA Fleet Admins` group; shows status, logins and History; writes one `requests` row per button |
-| worker | `ghcr.io/viktorbarzin/ha-fleet-manager-worker` (`Dockerfile.worker`) | claims one queued Request at a time, checks it again, runs `homelab fleet ...`; polls `homelab fleet status --json` every 10 minutes; tells Slack what changed |
+| worker | `ghcr.io/viktorbarzin/ha-fleet-manager-worker` (`Dockerfile.worker`) | claims one queued Request at a time, checks it again, runs `homelab fleet ...`; polls `homelab fleet status --json` and `homelab fleet domain list --json` every 10 minutes; tells Slack what changed |
 
 The web app has no Kubernetes rights and no Vault write. It reads Vault
 `secret/ha-fleet-login/<slug>` only, for Show logins, and only for a Fleet
@@ -22,11 +23,11 @@ row. The worker holds the admin keys. Plan:
 
 | page | what |
 |---|---|
-| Fleet `/` | every Site from `site_status` and `planned_sites`, with its Stage (`src/lib/stages.ts`) and counts per Stage state, Service tag, Connection, VPN online and last seen, last Run, Release, HA version; Run now, Run all |
-| Site `/sites/<slug>` | Progress: the six steps with their times; status, Run now, Rotate tunnel, Move to the next Connection, Show logins, enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first). A Planned Site shows a Service tag box that enrolls it, and Delete this plan |
-| Enroll `/enroll` | slug, Service tag, Profile, Location, time zone, checked with the CLI's patterns (`src/lib/fleet.ts`); an empty Service tag saves a Planned Site |
+| Fleet `/` | every Site from `site_status` and `planned_sites`, with its Stage (`src/lib/stages.ts`) and counts per Stage state, Service tag, Domain (and "own domain" when it does not follow the default), VPN online and last seen, last Run, Release, HA version; Run now, Run all |
+| Site `/sites/<slug>` | Progress: the six steps with their times; status, Run now, Rotate tunnel; Domain: the hostname, whether the Box follows the fleet default, and a picker that moves this Box only (below); Show logins, enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first). A Planned Site shows its domain, a Service tag box that enrolls it, and Delete this plan |
+| Enroll `/enroll` | slug, Service tag, Profile, Location, time zone, checked with the CLI's patterns (`src/lib/fleet.ts`), and the Domain picker, which starts on "Fleet default"; an empty Service tag saves a Planned Site, which keeps the domain for its Enroll |
 | How it works `/how` | the six steps, who does each and how long it took on the test Box, a diagram of the parts, and what a client does so the Boxes can use their domain |
-| Connections `/connections` | Domain: where the Boxes are reached (`<host prefix><site>.<domain>`); Finish switching when a switch stopped half way; a dropdown of the domains the fleet's Cloudflare login sees (not yet active ones listed but disabled), an optional host prefix, a preview, and Use this domain (see below) |
+| Connections `/connections` | the fleet default domain: where Boxes that follow the default are reached (`<host prefix><site>.<domain>`); a dropdown of the domains the fleet's Cloudflare key sees (not yet active ones listed but disabled), an optional host prefix, a preview, and Set fleet default (below) |
 | History `/history` | every Request, newest first, with its output |
 | USB stick `/stick` | a wizard, one question or command per screen: is the stick FAT32; if not, which computer (this browser's OS offered first, from its user agent), then find the stick and format it with a command that checks the disk is on USB (`src/lib/stick-commands.ts`); then Write to stick, which in Chrome or Edge copies the image's files onto the stick and reads them back. Other browsers get the image to download for Etcher |
 
@@ -58,25 +59,28 @@ through a shell.
 | remove | `homelab fleet remove <slug> --yes` |
 | run | `homelab fleet run <slug>` or `--all` |
 | rotate | `homelab fleet tunnel rotate <slug>` |
-| move | `homelab fleet tunnel move <slug>\|--all <domain>` |
-| save-connection | `homelab fleet connection save --domain=D --host-prefix=P --account-id=A --zone-id=Z`, token on stdin. The page no longer makes one; old rows still parse |
-| promote-connection | `homelab fleet connection promote` |
-| save-cloudflare-app | none: infra sets the Cloudflare app now. The app makes no such Request; an old row is refused and loses its `client_secret` |
-| connect | none: Sign in with Cloudflare was removed. An old row is refused ("Cloudflare sign-in was removed; pick the domain on Connections") and loses its `code` and `code_verifier` |
-| use-domain | `homelab fleet connection use <domain> --host-prefix=P` (P may be empty) |
+| default-domain | `homelab fleet domain default <domain> --host-prefix=P` (P may be empty) |
+| site-domain | `homelab fleet domain set <slug> <domain> --host-prefix=P`, or `homelab fleet domain set <slug> --default` |
 
-After run, rotate, move, enroll, remove and use-domain the worker polls status
-at once; after a Connection command, at start and on every status poll it
-refreshes the cached `connection list --json` (in `connections`) and
-`connection domains --json` (in `cloudflare_domains`), so a change made with
-the CLI or in Cloudflare shows within one poll. A failed or garbled read keeps
-the rows stored before. When a Request ends, done or failed, the worker erases
-its `api_token`, `client_secret`, `code` and `code_verifier`; the History never
-shows them.
+The enroll command gets `--domain=D --host-prefix=P` only when the Box has
+its own domain. A row of a kind this release no longer runs (`move`,
+`use-domain`, the old connection kinds) is refused with `unknown kind`, and
+the History shows it under its stored kind. No Request carries a secret.
+
+After run, rotate, enroll, remove, default-domain and site-domain the worker
+polls status at once. After default-domain and site-domain, at start and on
+every status poll it refreshes the cached `domain list --json` (one row in
+`domain_list`), so a change made with the CLI or in Cloudflare shows within
+one poll. A failed or garbled read keeps the list stored before; before the
+first read there is no row, and the pages say the list is not loaded yet.
 
 ## Picking the domain
 
-The fleet holds one Cloudflare token over every account of Viktor's
+A Box is reached at `<host prefix><site>.<domain>`. The fleet has one
+default domain and host prefix (the prefix may be empty); each Box either
+follows it or has a domain and prefix of its own.
+
+The fleet holds one Cloudflare key over every account of Viktor's
 Cloudflare login, so no Fleet admin signs in to Cloudflare. A client gets
 their domain onto the list like this (`/how` lists the same steps):
 
@@ -84,17 +88,23 @@ their domain onto the list like this (`/how` lists the same steps):
    adds a domain they own and switches its nameservers to Cloudflare), and
    invites Viktor's Cloudflare login as an Administrator under Manage
    Account > Members.
-2. Viktor accepts the invite. The worker's next `connection domains --json`
-   lists the domain with Cloudflare's zone status; it can be picked once
-   the status is `active`.
-3. A Fleet admin picks the domain and an optional host prefix on
-   Connections and clicks Use this domain. `chooseDomain` refuses a domain
-   not in `cloudflare_domains` or not active, and refuses a second switch
-   while one is queued or running; it queues `use-domain`. The CLI makes
-   the token for that domain, saves the Connection, moves every Site and
-   promotes it, and does nothing when the domain and prefix are already
-   current. If it stops half way, Finish switching queues Move every Site
-   and Promote.
+2. Viktor accepts the invite. The worker's next `domain list --json` lists
+   the domain with Cloudflare's zone status; it can be picked once the
+   status is `active`.
+3. A Fleet admin either sets it as the fleet default on Connections (Set
+   fleet default queues `default-domain`: every Box that follows the
+   default moves, and Boxes with their own domain stay), or gives it to one
+   Box on that Box's page (Move this Box queues `site-domain`; the first
+   option, "Fleet default", sends the Box back to the default). Enroll
+   offers the same picker, preselected on "Fleet default".
+
+The server refuses a domain not in the cached list or not active, and a
+host prefix outside `^([a-z0-9][a-z0-9-]{0,29})?$`. One domain change runs
+at a time for the whole fleet: while a `default-domain` or `site-domain` is
+queued or running, another is refused ("A domain change is already
+queued"). The app has no lock per Box, so this one advisory lock covers
+both. The CLI moves a Box with a new tunnel and removes the old one only
+after the new name answers.
 
 A Request left `running` by a stopped worker fails with `worker restarted`
 when the next one starts. SIGTERM stops the claiming and waits for the

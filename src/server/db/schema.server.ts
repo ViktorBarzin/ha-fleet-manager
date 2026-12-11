@@ -6,20 +6,23 @@
  *
  * The web app writes only `requests` (queued rows), `reveals` and
  * `planned_sites`. The worker claims and finishes `requests` and owns
- * `site_status`, `connections` and `cloudflare_domains`, its caches of
- * `homelab fleet status --json`, `connection list --json` and `connection
- * domains --json`; a status poll deletes the plan of every Site it returns.
+ * `site_status` and `domain_list`, its caches of `homelab fleet status
+ * --json` and `homelab fleet domain list --json`; a status poll deletes the
+ * plan of every Site it returns.
  */
+import { sql } from "drizzle-orm";
 import {
 	bigserial,
+	check,
 	customType,
 	index,
+	integer,
 	pgTable,
 	text,
 	timestamp,
 } from "drizzle-orm/pg-core";
 
-import type { ConnectionView, SiteStatus } from "#/lib/fleet";
+import type { DomainList, SiteStatus } from "#/lib/fleet";
 
 export * from "@viktorbarzin/auth/schema";
 
@@ -45,9 +48,9 @@ export const requests = pgTable(
 	"requests",
 	{
 		id: bigserial("id", { mode: "number" }).primaryKey(),
-		/** A RequestKind (src/lib/fleet.ts), e.g. enroll, move or use-domain. */
+		/** A RequestKind (src/lib/fleet.ts), e.g. enroll or site-domain; older rows may hold kinds no longer run. */
 		kind: text("kind").notNull(),
-		/** The Site; null for every Site (run, move) or none (connections). */
+		/** The Site; null for every Site (run) or none (default-domain). */
 		slug: text("slug"),
 		args: jsonb<Record<string, string>>("args").notNull().default({}),
 		/** The Fleet admin's username. */
@@ -75,13 +78,6 @@ export const siteStatus = pgTable("site_status", {
 	polledAt: at("polled_at").notNull(),
 });
 
-export const connections = pgTable("connections", {
-	slot: text("slot").primaryKey(),
-	/** One element of `homelab fleet connection list --json`. */
-	payload: jsonb<ConnectionView>("payload").notNull(),
-	polledAt: at("polled_at").notNull(),
-});
-
 export const reveals = pgTable("reveals", {
 	id: bigserial("id", { mode: "number" }).primaryKey(),
 	/** The Fleet admin who opened the logins. */
@@ -101,22 +97,27 @@ export const plannedSites = pgTable("planned_sites", {
 	profile: text("profile").notNull(),
 	location: text("location").notNull().default(""),
 	timezone: text("timezone").notNull(),
+	/** The Box's own domain; null follows the fleet default. */
+	domain: text("domain"),
+	/** The Box's own host prefix; used only with `domain`. */
+	hostPrefix: text("host_prefix").notNull().default(""),
 	createdBy: text("created_by").notNull(),
 	createdAt: at("created_at").defaultNow().notNull(),
 });
 
 /**
- * The domains the fleet's Cloudflare login sees, from `homelab fleet
- * connection domains --json`. The worker replaces every row in one
- * transaction on each refresh.
+ * `homelab fleet domain list --json`: the fleet default and the domains the
+ * fleet's Cloudflare key sees. One row, which the worker replaces on each
+ * refresh; no row means the worker has not read the list yet.
  */
-export const cloudflareDomains = pgTable("cloudflare_domains", {
-	domain: text("domain").primaryKey(),
-	/** Cloudflare's zone status; only `active` can be used. */
-	status: text("status").notNull(),
-	accountId: text("account_id").notNull(),
-	zoneId: text("zone_id").notNull(),
-	refreshedAt: at("refreshed_at").notNull(),
-});
+export const domainList = pgTable(
+	"domain_list",
+	{
+		id: integer("id").primaryKey().default(1),
+		payload: jsonb<DomainList>("payload").notNull(),
+		refreshedAt: at("refreshed_at").notNull(),
+	},
+	(table) => [check("domain_list_one_row", sql`${table.id} = 1`)],
+);
 
 export type RequestRow = typeof requests.$inferSelect;
