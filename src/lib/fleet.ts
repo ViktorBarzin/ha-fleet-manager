@@ -16,7 +16,7 @@ export const DOMAIN_RE =
 	/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 /** Put in front of the slug in a site hostname; may be empty, never a dot. */
 export const HOST_PREFIX_RE = /^[a-z0-9-]{0,30}$/;
-/** The host prefix of a Connect: as above, and it starts with a letter or digit. */
+/** The host prefix of Use domain: as above, and it starts with a letter or digit. */
 export const CONNECT_HOST_PREFIX_RE = /^([a-z0-9][a-z0-9-]{0,29})?$/;
 /** A Cloudflare OAuth client ID. */
 export const CLIENT_ID_RE = /^[A-Za-z0-9._-]{1,200}$/;
@@ -47,6 +47,7 @@ export const REQUEST_KINDS = [
 	"promote-connection",
 	"save-cloudflare-app",
 	"connect",
+	"use-domain",
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -109,15 +110,24 @@ export const saveConnectionInput = z.object({
 });
 export type SaveConnectionInput = z.infer<typeof saveConnectionInput>;
 
-/** What `connect` gets once Cloudflare sent the Fleet admin back with a code. */
+/**
+ * What `connect` gets once Cloudflare sent the Fleet admin back with a code.
+ * The CLI swaps it, keeps the sign-in for 10 minutes and lists its domains.
+ */
 export interface ConnectInput {
 	code: string;
 	code_verifier: string;
 	redirect_uri: string;
-	host_prefix: string;
-	/** Only when the account has more than one domain. */
-	domain: string | null;
 }
+
+/** Use domain: reach the Boxes at `<host_prefix><site>.<domain>`, from the waiting sign-in. */
+export const useDomainInput = z.object({
+	domain,
+	host_prefix: z
+		.string()
+		.regex(CONNECT_HOST_PREFIX_RE, "letters, digits and dashes, no dot"),
+});
+export type UseDomainInput = z.infer<typeof useDomainInput>;
 
 /**
  * The arguments a Request may hold only until it ends: the worker erases
@@ -144,24 +154,22 @@ export type FleetRequest =
 	| { kind: "move"; slug: string | null; domain: string }
 	| ({ kind: "save-connection" } & SaveConnectionInput)
 	| { kind: "promote-connection" }
-	| ({ kind: "connect" } & ConnectInput);
+	| ({ kind: "connect" } & ConnectInput)
+	| ({ kind: "use-domain" } & UseDomainInput);
 
 const empty = z.object({}).strict();
 const enrollArgs = enrollInput.omit({ slug: true }).strict();
 const moveArgs = z.object({ domain }).strict();
 const saveConnectionArgs = saveConnectionInput.strict();
-/** A Connect with no domain stores none. */
+/** An older connect with a host prefix or a domain no longer parses: the CLI refuses both. */
 const connectArgs = z
 	.object({
 		code: z.string().regex(OAUTH_CODE_RE, "an OAuth code"),
 		code_verifier: z.string().regex(CODE_VERIFIER_RE, "a PKCE verifier"),
 		redirect_uri: z.string().regex(REDIRECT_URI_RE, "this app's callback"),
-		host_prefix: z
-			.string()
-			.regex(CONNECT_HOST_PREFIX_RE, "letters, digits and dashes, no dot"),
-		domain: domain.optional(),
 	})
 	.strict();
+const useDomainArgs = useDomainInput.strict();
 
 export type ParseResult =
 	| { ok: true; request: FleetRequest }
@@ -247,11 +255,14 @@ export function parseRequest(
 			if (refused) return refused;
 			const parsed = connectArgs.safeParse(raw);
 			if (!parsed.success) return argsError(kind, parsed.error);
-			const { domain: named, ...rest } = parsed.data;
-			return {
-				ok: true,
-				request: { kind, ...rest, domain: named ?? null },
-			};
+			return { ok: true, request: { kind, ...parsed.data } };
+		}
+		case "use-domain": {
+			const refused = namesNoSite();
+			if (refused) return refused;
+			const parsed = useDomainArgs.safeParse(raw);
+			if (!parsed.success) return argsError(kind, parsed.error);
+			return { ok: true, request: { kind, ...parsed.data } };
 		}
 	}
 }
@@ -283,13 +294,10 @@ export function requestColumns(request: FleetRequest): {
 		}
 		case "promote-connection":
 			return { kind: request.kind, slug: null, args: {} };
-		case "connect": {
-			const { kind, domain: named, ...args } = request;
-			return {
-				kind,
-				slug: null,
-				args: named === null ? args : { ...args, domain: named },
-			};
+		case "connect":
+		case "use-domain": {
+			const { kind, ...args } = request;
+			return { kind, slug: null, args };
 		}
 	}
 }
@@ -358,4 +366,5 @@ export const KIND_LABELS: Record<RequestKind, string> = {
 	"promote-connection": "Promote connection",
 	"save-cloudflare-app": "Save Cloudflare app",
 	connect: "Connect Cloudflare",
+	"use-domain": "Use domain",
 };

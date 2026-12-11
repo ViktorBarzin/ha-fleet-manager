@@ -182,6 +182,20 @@ const control = Bun.serve({
 				on conflict (id) do update set client_id = excluded.client_id`;
 			return Response.json({ ok: true });
 		}
+		if (pathname === "/finish-connect") {
+			// The worker ending the newest connect, and telling the pages.
+			await database.client.begin(async (tx) => {
+				await tx`update requests set state = ${String(body.state)},
+					output = ${String(body.output)}, started_at = now(), finished_at = now()
+					where id = (select max(id) from requests where kind = 'connect')`;
+				const payload = JSON.stringify({
+					to: null,
+					event: { type: "invalidate", keys: [["requests"]], source: null },
+				});
+				await tx`select pg_notify(${app.realtimeChannel}, ${payload})`;
+			});
+			return Response.json({ ok: true });
+		}
 		if (pathname === "/silent-request") {
 			// A row written without NOTIFY: only a resync can show it.
 			await database.client`insert into requests (kind, slug, requested_by) values ('rotate', ${String(body.slug)}, 'nobody')`;

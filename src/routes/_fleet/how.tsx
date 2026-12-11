@@ -154,6 +154,27 @@ function HowPage() {
 					</li>
 				</ul>
 			</Section>
+
+			<Section title="Reaching the Boxes on a client's domain">
+				<ol className="list-decimal space-y-1 pl-5 text-sm">
+					<li>The client creates a free Cloudflare account.</li>
+					<li>
+						The client adds the domain to it, or buys one there with Cloudflare
+						Registrar.
+					</li>
+					<li>
+						Under Manage Account &gt; Members, the client invites your
+						Cloudflare login as an Administrator.
+					</li>
+					<li>
+						You accept the invite, then click Change domain on{" "}
+						<Link to="/connections" className="underline">
+							Connections
+						</Link>{" "}
+						and pick the domain.
+					</li>
+				</ol>
+			</Section>
 		</main>
 	);
 }

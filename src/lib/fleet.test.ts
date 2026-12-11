@@ -119,17 +119,9 @@ describe("parseRequest", () => {
 				code: CODE,
 				code_verifier: VERIFIER,
 				redirect_uri: "https://fleet.example/connections/callback",
-				host_prefix: "fleet-",
-				domain: "example.org",
 			},
-			{
-				kind: "connect",
-				code: CODE,
-				code_verifier: VERIFIER,
-				redirect_uri: "https://fleet.example/connections/callback",
-				host_prefix: "",
-				domain: null,
-			},
+			{ kind: "use-domain", domain: "example.org", host_prefix: "fleet-" },
+			{ kind: "use-domain", domain: "example.org", host_prefix: "" },
 		] as const;
 		for (const request of requests) {
 			const { kind, slug, args } = requestColumns(request);
@@ -148,14 +140,15 @@ describe("parseRequest", () => {
 		["save-connection with a site", "save-connection", "site-1", {}],
 		["move to a bad domain", "move", null, { domain: "-x" }],
 		[
-			"connect with a dot in the host prefix",
+			"an old connect with a host prefix and a domain",
 			"connect",
 			null,
 			{
 				code: CODE,
 				code_verifier: VERIFIER,
 				redirect_uri: "https://fleet.example/connections/callback",
-				host_prefix: "fleet.",
+				host_prefix: "fleet-",
+				domain: "example.org",
 			},
 		],
 		[
@@ -166,8 +159,37 @@ describe("parseRequest", () => {
 				code: CODE,
 				code_verifier: "short",
 				redirect_uri: "https://fleet.example/connections/callback",
-				host_prefix: "",
 			},
+		],
+		[
+			"use-domain with a dot in the host prefix",
+			"use-domain",
+			null,
+			{ domain: "example.org", host_prefix: "fleet." },
+		],
+		[
+			"use-domain with a host prefix that starts with a dash",
+			"use-domain",
+			null,
+			{ domain: "example.org", host_prefix: "-fleet" },
+		],
+		[
+			"use-domain with a bad domain",
+			"use-domain",
+			null,
+			{ domain: "example", host_prefix: "" },
+		],
+		[
+			"use-domain with no host prefix",
+			"use-domain",
+			null,
+			{ domain: "example.org" },
+		],
+		[
+			"use-domain with a site",
+			"use-domain",
+			"site-1",
+			{ domain: "example.org", host_prefix: "" },
 		],
 		[
 			"enroll with a shell in the profile",
@@ -182,6 +204,10 @@ describe("parseRequest", () => {
 		],
 	])("refuses %s", (_name, kind, slug, args) => {
 		expect(parseRequest(kind, slug, args).ok).toBe(false);
+	});
+
+	test("use-domain is labelled for the History", () => {
+		expect(KIND_LABELS["use-domain"]).toBe("Use domain");
 	});
 
 	test("an old Save Cloudflare app is refused: infra sets the app now", () => {
@@ -201,7 +227,6 @@ describe("parseRequest", () => {
 	test("a finished connect, its code and verifier erased, does not parse", () => {
 		const result = parseRequest("connect", null, {
 			redirect_uri: "https://fleet.example/connections/callback",
-			host_prefix: "",
 		});
 		expect(result.ok).toBe(false);
 	});

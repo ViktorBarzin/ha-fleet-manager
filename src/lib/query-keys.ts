@@ -9,6 +9,6 @@ export const fleetKeys = {
 	events: (slug: string) => ["events", slug] as const,
 	requests: ["requests"] as const,
 	connections: ["connections"] as const,
-	/** Under connections, so the worker's connections refetch covers it. */
-	cloudflareApp: ["connections", "cloudflare-app"] as const,
+	/** Under requests, so the worker's refetch of the History covers it. */
+	domainChoice: ["requests", "domain-choice"] as const,
 };

@@ -36,6 +36,13 @@
       "when": 1796882037996,
       "tag": "0004_cloudflare_connect",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796986744124,
+      "tag": "0005_sign_in_without_domain",
+      "breakpoints": true
     }
   ]
 }

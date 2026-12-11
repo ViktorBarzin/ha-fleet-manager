@@ -3,16 +3,17 @@
  * keeps a pending sign-in (state and PKCE verifier) and sends the Fleet
  * admin to Cloudflare. GET /connections/callback takes that sign-in back
  * once, for the same Fleet admin, within 10 minutes, and queues a `connect`
- * Request with the code; the worker's CLI swaps the code. No cookie: the
- * state row is the only record, and the code never reaches a log.
+ * Request with the code; the worker's CLI swaps the code and lists the
+ * domains the sign-in sees, and the Connections page offers them
+ * (src/lib/domain-choice.ts). No cookie: the state row is the only record,
+ * and the code never reaches a log.
  */
 import { and, eq, lt } from "drizzle-orm";
 
 import {
 	authorizeUrl,
+	CONNECT_PATH,
 	callbackUrl,
-	connectPath,
-	connectQuery,
 	NO_APP,
 	randomToken,
 } from "#/lib/cloudflare";
@@ -38,8 +39,6 @@ export async function startConnect(
 		who: string;
 		clientId: string;
 		origin: string;
-		hostPrefix: string;
-		domain: string | null;
 		now?: Date;
 	},
 ): Promise<string> {
@@ -53,8 +52,6 @@ export async function startConnect(
 		await tx.insert(cloudflareSignIns).values({
 			state,
 			codeVerifier: verifier,
-			hostPrefix: opts.hostPrefix,
-			domain: opts.domain,
 			who: opts.who,
 			createdAt: now,
 		});
@@ -118,8 +115,6 @@ export async function finishConnect(
 		code: opts.code,
 		code_verifier: row.codeVerifier,
 		redirect_uri: callbackUrl(opts.origin),
-		host_prefix: row.hostPrefix,
-		domain: row.domain,
 	});
 	return { ok: true, id };
 }
@@ -167,17 +162,12 @@ function back(note: { connect: "queued" } | { connect_error: string }) {
 }
 
 /**
- * GET /connections/connect?host_prefix=&domain=. A stale sign-in signs in
- * again and comes back here with the same checked query.
+ * GET /connections/connect, with no query: the domain is picked after the
+ * sign-in. A stale sign-in signs in again and comes back here.
  */
 export async function connectStart(request: Request): Promise<Response> {
 	const user = await requireFleetAdmin(request);
-	const query = connectQuery.safeParse(
-		Object.fromEntries(new URL(request.url).searchParams),
-	);
-	if (!query.success)
-		return back({ connect_error: "The host prefix or domain is not valid." });
-	const again = await staleSignIn(request, user, connectPath(query.data));
+	const again = await staleSignIn(request, user, CONNECT_PATH);
 	if (again) return redirect(again, 302);
 	const origin = publicOrigin();
 	if (origin === null)
@@ -189,8 +179,6 @@ export async function connectStart(request: Request): Promise<Response> {
 		who: user.username,
 		clientId,
 		origin,
-		hostPrefix: query.data.host_prefix,
-		domain: query.data.domain,
 	});
 	return redirect(target, 302);
 }

@@ -9,24 +9,25 @@ import { getRequest } from "@tanstack/react-start/server";
 import { CLIENT_ID_HEADER } from "@viktorbarzin/realtime/client";
 import { sanitizeClientId } from "@viktorbarzin/realtime/server";
 import { z } from "zod";
-import { callbackUrl } from "#/lib/cloudflare";
 import {
 	DOMAIN_RE,
 	enrollInput,
 	type FleetRequest,
 	planInput,
 	SLUG_RE,
+	useDomainInput,
 } from "#/lib/fleet";
 import type { BootEntry } from "#/lib/stages";
 import { bootEntries, enrollmentEvents } from "./boot.server";
 import { pool } from "./db.server";
-import { bootSettings, publicOrigin, vaultSettings } from "./env.server";
+import { bootSettings, vaultSettings } from "./env.server";
 import {
 	deletePlan,
 	type EnrollState,
 	enqueue,
 	enqueueEnroll,
-	getCloudflareClientId,
+	enqueueUseDomain,
+	getDomainChoice,
 	getPlan,
 	getSite,
 	latestEnrolls,
@@ -168,17 +169,21 @@ export const getConnections = createServerFn({ method: "GET" }).handler(
 	},
 );
 
-/** The fleet's Cloudflare app client ID, as the worker cached it, and the return address infra registers. */
-export const getCloudflareApp = createServerFn({ method: "GET" }).handler(
+/** The signed-in admin's domain choice after Sign in with Cloudflare. */
+export const getMyDomainChoice = createServerFn({ method: "GET" }).handler(
 	async () => {
-		await fleetAdmin();
-		const origin = publicOrigin();
-		return {
-			clientId: await getCloudflareClientId(pool.getDb()),
-			callbackUrl: origin === null ? null : callbackUrl(origin),
-		};
+		const user = await fleetAdmin();
+		return getDomainChoice(pool.getDb(), user.username);
 	},
 );
+
+/** Use a domain the admin's waiting sign-in sees: queues use-domain. */
+export const chooseDomain = createServerFn({ method: "POST" })
+	.validator(useDomainInput)
+	.handler(async ({ data }) => {
+		const { who, source } = await caller();
+		return { id: await enqueueUseDomain(pool.getDb(), who, data, source) };
+	});
 
 export const runNow = createServerFn({ method: "POST" })
 	.validator(z.object({ slug: slug.nullable() }))

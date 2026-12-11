@@ -7,7 +7,9 @@
 #   fleet connection app show --json  prints $FAKE_APP (a file)
 #   a verb named in $FAKE_FAIL    fails with a reason on stderr, exit 1
 #   a verb named in $FAKE_SLOW    takes $FAKE_SLEEP seconds first
-#   anything else                 a line on stdout and one on stderr, exit 0
+#   anything else                 a line on stdout and one on stderr, exit 0;
+#                                 `connection connect` then prints
+#                                 `domains: $FAKE_DOMAINS` last, as the CLI does
 # With $FAKE_TOKENS set, each call also appends its VAULT_TOKEN to that file.
 printf '%s\n' "$*" >> "$FAKE_LOG"
 [ -n "$FAKE_TOKENS" ] && printf '%s\n' "${VAULT_TOKEN:-none}" >> "$FAKE_TOKENS"
@@ -31,4 +33,5 @@ if [ -n "$FAKE_FAIL" ] && [ "$verb" = "$FAKE_FAIL" ]; then
 fi
 echo "did $*"
 echo "homelab fleet: progress" >&2
+[ "$2 $3" = "connection connect" ] && echo "domains: ${FAKE_DOMAINS:-example.com example.org}"
 exit 0

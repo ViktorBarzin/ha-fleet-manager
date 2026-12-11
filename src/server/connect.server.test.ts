@@ -65,14 +65,12 @@ beforeEach(async () => {
 	await t.db.delete(cloudflareSignIns);
 });
 
-async function start(who: string, now = T0, domain: string | null = null) {
+async function start(who: string, now = T0) {
 	const url = new URL(
 		await startConnect(t.db, {
 			who,
 			clientId: "client-1",
 			origin: ORIGIN,
-			hostPrefix: "fleet-",
-			domain,
 			now,
 		}),
 	);
@@ -83,7 +81,7 @@ async function start(who: string, now = T0, domain: string | null = null) {
 
 describe.skipIf(!adminUrl)("Sign in with Cloudflare", () => {
 	test("start keeps a 32-byte state and verifier for the admin and sends the verifier's challenge", async () => {
-		const { url, state } = await start("anna", T0, "example.org");
+		const { url, state } = await start("anna", T0);
 		const rows = await t.db.select().from(cloudflareSignIns);
 		expect(rows).toHaveLength(1);
 		const [row] = rows;
@@ -91,10 +89,10 @@ describe.skipIf(!adminUrl)("Sign in with Cloudflare", () => {
 		expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
 		expect(row?.codeVerifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
 		expect(row?.codeVerifier).not.toBe(state);
-		expect(row).toMatchObject({
+		expect(row).toEqual({
+			state,
+			codeVerifier: row?.codeVerifier ?? "",
 			who: "anna",
-			hostPrefix: "fleet-",
-			domain: "example.org",
 			createdAt: T0,
 		});
 		expect(url.searchParams.get("code_challenge")).toBe(
@@ -104,8 +102,8 @@ describe.skipIf(!adminUrl)("Sign in with Cloudflare", () => {
 		expect(url.searchParams.get("client_id")).toBe("client-1");
 	});
 
-	test("the callback queues one connect with the code, the verifier and the same return address", async () => {
-		const { state } = await start("anna", T0, "example.org");
+	test("the callback queues one connect with the code, the verifier and the same return address, and nothing else", async () => {
+		const { state } = await start("anna", T0);
 		const [row] = await t.db.select().from(cloudflareSignIns);
 		const done = await finishConnect(t.db, {
 			who: "anna",
@@ -128,10 +126,13 @@ describe.skipIf(!adminUrl)("Sign in with Cloudflare", () => {
 				code: "cf-code-1",
 				code_verifier: row?.codeVerifier ?? "",
 				redirect_uri: CALLBACK,
-				host_prefix: "fleet-",
-				domain: "example.org",
 			},
 		});
+		expect(Object.keys(queued?.args ?? {}).sort()).toEqual([
+			"code",
+			"code_verifier",
+			"redirect_uri",
+		]);
 		expect(await t.db.select().from(cloudflareSignIns)).toEqual([]);
 	});
 

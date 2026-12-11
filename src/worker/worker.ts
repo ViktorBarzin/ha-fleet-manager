@@ -62,19 +62,22 @@ export interface WorkerConfig {
 	log?: Logger;
 }
 
-/** These touch a Box or the Site list, so the status poll follows them. */
+/**
+ * These touch a Box or the Site list, so the status poll follows them. A
+ * connect only lists the domains its sign-in sees; Use domain does the rest.
+ */
 const POLL_AFTER = new Set([
 	"run",
 	"rotate",
 	"move",
 	"enroll",
 	"remove",
-	"connect",
+	"use-domain",
 ]);
 const CONNECTION_KINDS = new Set([
 	"save-connection",
 	"promote-connection",
-	"connect",
+	"use-domain",
 ]);
 
 export function createWorker(config: WorkerConfig) {
@@ -247,11 +250,11 @@ export function createWorker(config: WorkerConfig) {
 			);
 		if (request.kind === "promote-connection" && ok)
 			await slack(`HA fleet: next connection promoted by ${row.requestedBy}`);
-		if (request.kind === "connect")
+		if (request.kind === "use-domain")
 			await slack(
 				ok
-					? `HA fleet: Cloudflare account connected by ${row.requestedBy}`
-					: `HA fleet: connecting a Cloudflare account failed (asked by ${row.requestedBy})`,
+					? `HA fleet: domain ${request.domain} chosen by ${row.requestedBy}`
+					: `HA fleet: switching to ${request.domain} failed (asked by ${row.requestedBy})`,
 			);
 		return true;
 	}

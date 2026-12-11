@@ -4,8 +4,9 @@
  * connections, cloudflare_app) and the Request history, which never shows
  * a Request's secrets (SECRET_ARGS).
  */
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
 
+import { type DomainChoice, domainChoice } from "#/lib/domain-choice";
 import {
 	type ConnectionView,
 	type EnrollInput,
@@ -17,6 +18,7 @@ import {
 	requestColumns,
 	SECRET_ARGS,
 	type SiteStatus,
+	type UseDomainInput,
 } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import {
@@ -229,6 +231,67 @@ export async function listConnections(db: Db): Promise<ConnectionView[]> {
 		.from(connections)
 		.orderBy(asc(connections.slot));
 	return rows.map((row) => row.payload);
+}
+
+/**
+ * The Fleet admin's domain choice, from their own newest connect Request
+ * and whether they queued a Use domain after it (src/lib/domain-choice.ts).
+ */
+export async function getDomainChoice(
+	db: Db | Tx,
+	who: string,
+	now = new Date(),
+): Promise<DomainChoice> {
+	const mine = (kind: RequestKind) =>
+		and(eq(requests.kind, kind), eq(requests.requestedBy, who));
+	const [connect] = await db
+		.select({
+			id: requests.id,
+			state: requests.state,
+			output: requests.output,
+			finishedAt: requests.finishedAt,
+		})
+		.from(requests)
+		.where(mine("connect"))
+		.orderBy(desc(requests.id))
+		.limit(1);
+	if (!connect) return domainChoice(null, false, now);
+	const [used] = await db
+		.select({ id: requests.id })
+		.from(requests)
+		.where(and(mine("use-domain"), gt(requests.id, connect.id)))
+		.limit(1);
+	return domainChoice(
+		{ ...connect, state: connect.state as RequestState },
+		used !== undefined,
+		now,
+	);
+}
+
+/** Queue Use domain for a domain the admin's waiting sign-in sees; once per sign-in. */
+export async function enqueueUseDomain(
+	db: Db,
+	who: string,
+	input: UseDomainInput,
+	source: string | null = null,
+	now = new Date(),
+): Promise<number> {
+	return db.transaction(async (tx) => {
+		// One admin's Use domain at a time, so a double click queues one.
+		await tx.execute(
+			sql`select pg_advisory_xact_lock(hashtext(${`use-domain:${who}`}))`,
+		);
+		const choice = await getDomainChoice(tx, who, now);
+		if (choice.state !== "ready")
+			throw new Error(
+				"No sign-in is waiting. Sign in with Cloudflare again (Change domain).",
+			);
+		if (!choice.domains.includes(input.domain))
+			throw new Error(`${input.domain} is not a domain this sign-in sees`);
+		const id = await insertRequest(tx, who, { kind: "use-domain", ...input });
+		await publish(tx, [fleetKeys.requests], source);
+		return id;
+	});
 }
 
 /** The saved Cloudflare OAuth app's client ID, or null when none is saved. */

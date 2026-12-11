@@ -60,13 +60,21 @@ function args(request: FleetRequest): { args: string[]; stdin: string | null } {
 					"connection",
 					"connect",
 					`--redirect-uri=${request.redirect_uri}`,
-					`--host-prefix=${request.host_prefix}`,
-					...(request.domain === null ? [] : [`--domain=${request.domain}`]),
 				],
 				stdin: JSON.stringify({
 					code: request.code,
 					code_verifier: request.code_verifier,
 				}),
+			};
+		case "use-domain":
+			return {
+				args: [
+					"connection",
+					"use",
+					request.domain,
+					`--host-prefix=${request.host_prefix}`,
+				],
+				stdin: null,
 			};
 	}
 }

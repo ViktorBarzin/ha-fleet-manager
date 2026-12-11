@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { safeReturnPath } from "@viktorbarzin/auth";
 
 import {
@@ -6,8 +6,6 @@ import {
 	CLOUDFLARE_SCOPES,
 	CONNECT_PATH,
 	callbackUrl,
-	connectPath,
-	connectQuery,
 	pkceChallenge,
 } from "./cloudflare";
 
@@ -55,56 +53,7 @@ test("the authorize URL asks for a code with PKCE and exactly the five scopes", 
 	expect(url.href).not.toContain(" ");
 });
 
-describe("the Connect query", () => {
-	test.each([
-		[
-			{ host_prefix: "", domain: "" },
-			{ host_prefix: "", domain: null },
-		],
-		[{}, { host_prefix: "", domain: null }],
-		[
-			{ host_prefix: "fleet-", domain: "example.org" },
-			{ host_prefix: "fleet-", domain: "example.org" },
-		],
-	])("accepts %o", (input, parsed) => {
-		expect(connectQuery.parse(input)).toEqual(parsed);
-	});
-
-	test.each([
-		{ host_prefix: "-fleet" },
-		{ host_prefix: "fleet." },
-		{ host_prefix: "Fleet" },
-		{ host_prefix: "a".repeat(31) },
-		{ domain: "example" },
-		{ domain: "-x.example.org" },
-	])("refuses %o", (input) => {
-		expect(connectQuery.safeParse(input).success).toBe(false);
-	});
-});
-
-describe("the Connect path", () => {
-	test.each([
-		[{ host_prefix: "", domain: null }, "/connections/connect?host_prefix="],
-		[
-			{ host_prefix: "fleet-", domain: "example.org" },
-			"/connections/connect?host_prefix=fleet-&domain=example.org",
-		],
-	])("%o is %s", (query, path) => {
-		expect(connectPath(query)).toBe(path);
-	});
-
-	test("parses back to the same query, and sign-in comes back to it unchanged", () => {
-		for (const query of [
-			{ host_prefix: "", domain: null },
-			{ host_prefix: "fleet-", domain: "example.org" },
-		]) {
-			const path = connectPath(query);
-			const url = new URL(path, "https://fleet.example");
-			expect(url.pathname).toBe(CONNECT_PATH);
-			expect(connectQuery.parse(Object.fromEntries(url.searchParams))).toEqual(
-				query,
-			);
-			expect(safeReturnPath(path)).toBe(path);
-		}
-	});
+test("a stale sign-in comes back to the Connect path unchanged", () => {
+	expect(CONNECT_PATH).toBe("/connections/connect");
+	expect(safeReturnPath(CONNECT_PATH)).toBe(CONNECT_PATH);
 });

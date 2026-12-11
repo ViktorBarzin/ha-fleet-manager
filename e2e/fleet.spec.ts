@@ -100,7 +100,7 @@ test("Show logins needs a fresh sign-in, shows both logins with codes and is rec
 	});
 });
 
-test("Connections has no app form, waits for the infra app and offers the Connect as a link", async ({
+test("Domain shows where Boxes are reached, with no ids, and finishes a switch that stopped half way", async ({
 	browser,
 }) => {
 	await call("/connection", {
@@ -115,43 +115,41 @@ test("Connections has no app form, waits for the infra app and offers the Connec
 	});
 	const page = await signedInPage(browser, who, "/connections");
 	const errors = collectErrors(page);
-	await expect(page.getByTestId("connections")).toContainText("example.com");
-	await expect(page.getByTestId("client-id")).toHaveText("not set up yet");
+	await expect(page.getByTestId("current-domain")).toHaveText(
+		"Boxes are reached at fleet-<site>.example.com",
+	);
+	await expect(page.getByText(ID)).toHaveCount(0);
+	await expect(page.getByText("Cloudflare app")).toHaveCount(0);
+	await expect(page.getByLabel("Host prefix")).toHaveCount(0);
+	await expect(page.getByTestId("half-way")).toHaveCount(0);
 	await expect(
-		page.getByRole("button", { name: "Sign in with Cloudflare" }),
-	).toBeDisabled();
-	await expect(
-		page.getByText(
-			"The fleet's Cloudflare app is not set up yet (infra stacks/cloudflared).",
-		),
-	).toBeVisible();
-	await expect(page.getByLabel("Client ID")).toHaveCount(0);
-	await expect(page.getByLabel("Client secret")).toHaveCount(0);
-	await expect(page.getByRole("button", { name: "Save app" })).toHaveCount(0);
-	await expect(page.getByLabel("API token")).toHaveCount(0);
+		page.getByRole("link", { name: "Change domain" }),
+	).toHaveAttribute("href", "/connections/connect");
 
-	// The worker's next app show refreshes the page.
-	await call("/cloudflare-app", { client_id: "e2e-client-1" });
+	await call("/connection", {
+		payload: {
+			slot: "b",
+			state: "next",
+			domain: "example.org",
+			host_prefix: "",
+			account_id: ID,
+			zone_id: ID,
+		},
+	});
 	await page.reload();
-	await expect(page.getByTestId("client-id")).toHaveText("e2e-client-1");
-	await expect(page.getByLabel("Host prefix")).toHaveValue("");
-	const origin = new URL(page.url()).origin;
-	const link = page.getByTestId("connect-link");
-	await expect(link).toHaveText(`${origin}/connections/connect?host_prefix=`);
-	await page.getByLabel("Host prefix").fill("fleetb-");
-	await page.getByLabel("Domain").fill("example.org");
-	await expect(link).toHaveText(
-		`${origin}/connections/connect?host_prefix=fleetb-&domain=example.org`,
+	await expect(page.getByTestId("half-way")).toContainText(
+		"Switching to example.org stopped half way.",
 	);
-	await expect(
-		page.getByRole("link", { name: "Sign in with Cloudflare" }),
-	).toHaveAttribute(
-		"href",
-		"/connections/connect?host_prefix=fleetb-&domain=example.org",
+	await page.getByRole("button", { name: "Finish switching" }).click();
+	await expect(page.getByTestId("queued")).toContainText(
+		"Finish switching queued.",
 	);
-	await page.getByLabel("Domain").fill("example");
-	await expect(link).toHaveCount(0);
-	expect(await storedRequests()).toEqual([]);
+	expect((await storedRequests()).map((r) => [r.kind, r.slug, r.args])).toEqual(
+		[
+			["move", null, { domain: "example.org" }],
+			["promote-connection", null, {}],
+		],
+	);
 	expect(errors).toEqual([]);
 });
 
@@ -173,7 +171,7 @@ async function hopsFrom(page: Page, path: string): Promise<URL[]> {
 	throw new Error("too many redirects");
 }
 
-test("after a stale sign-in, Sign in with Cloudflare comes back to the same Connect and goes on to Cloudflare", async ({
+test("after a stale sign-in, Change domain comes back to the Connect and goes on to Cloudflare", async ({
 	browser,
 }) => {
 	await call("/cloudflare-app", { client_id: "e2e-client-1" });
@@ -182,7 +180,7 @@ test("after a stale sign-in, Sign in with Cloudflare comes back to the same Conn
 		.context()
 		.route("https://dash.cloudflare.com/**", (route) => route.abort());
 	await call("/age-sessions");
-	const connect = "/connections/connect?host_prefix=fleetb-&domain=example.org";
+	const connect = "/connections/connect";
 	const hops = await hopsFrom(page, connect);
 	const first = hops[1];
 	expect(first?.pathname).toBe("/api/auth/start");
@@ -198,20 +196,26 @@ test("after a stale sign-in, Sign in with Cloudflare comes back to the same Conn
 	const state = last?.searchParams.get("state") ?? "";
 	expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
 
-	// The pending sign-in kept the fields: the callback queues them.
 	await page.goto(`/connections/callback?code=e2e-code-1&state=${state}`);
-	await expect(page.getByTestId("connect-queued")).toBeVisible();
+	await expect(page.getByTestId("reading")).toBeVisible();
 	const [queued] = await storedRequests();
-	expect(queued?.args).toMatchObject({
-		host_prefix: "fleetb-",
-		domain: "example.org",
-	});
+	expect(queued?.kind).toBe("connect");
 });
 
-test("Sign in with Cloudflare sends PKCE to Cloudflare, and the callback queues one connect, once", async ({
+test("Change domain sends PKCE to Cloudflare, the callback queues one connect, and the domains it lists become a dropdown", async ({
 	browser,
 }) => {
 	await call("/cloudflare-app", { client_id: "e2e-client-1" });
+	await call("/connection", {
+		payload: {
+			slot: "a",
+			state: "current",
+			domain: "example.com",
+			host_prefix: "",
+			account_id: ID,
+			zone_id: ID,
+		},
+	});
 	const page = await signedInPage(browser, who, "/connections");
 	const errors = collectErrors(page);
 	// Never reach the real Cloudflare. A route handler does not see a
@@ -221,17 +225,12 @@ test("Sign in with Cloudflare sends PKCE to Cloudflare, and the callback queues 
 	await page
 		.context()
 		.route("https://dash.cloudflare.com/**", (route) => route.abort());
-	await page.context().route("**/connections/connect?**", async (route) => {
+	await page.context().route("**/connections/connect", async (route) => {
 		const response = await route.fetch({ maxRedirects: 0 });
 		authorize = new URL(response.headers().location ?? "");
 		return route.fulfill({ status: 200, body: "stopped before Cloudflare" });
 	});
-	await page.getByLabel("Host prefix").fill("-bad");
-	await expect(
-		page.getByRole("button", { name: "Sign in with Cloudflare" }),
-	).toBeDisabled();
-	await page.getByLabel("Host prefix").fill("fleetb-");
-	await page.getByRole("link", { name: "Sign in with Cloudflare" }).click();
+	await page.getByRole("link", { name: "Change domain" }).click();
 	await expect.poll(() => authorize?.pathname).toBe("/oauth2/auth");
 	const sent = authorize as URL | null;
 	if (!sent) throw new Error("Cloudflare was not asked");
@@ -252,8 +251,8 @@ test("Sign in with Cloudflare sends PKCE to Cloudflare, and the callback queues 
 	const callback = `/connections/callback?code=${code}&state=${params.state}`;
 	await page.goto(callback);
 	await expect(page).toHaveURL(/\/connections\?connect=queued$/);
-	await expect(page.getByTestId("connect-queued")).toContainText(
-		"Connect queued.",
+	await expect(page.getByTestId("reading")).toHaveText(
+		"Reading the domains your Cloudflare login can see...",
 	);
 	const [queued, ...rest] = await storedRequests();
 	expect(rest).toEqual([]);
@@ -262,21 +261,59 @@ test("Sign in with Cloudflare sends PKCE to Cloudflare, and the callback queues 
 		slug: null,
 		requested_by: who,
 		state: "queued",
-		args: {
-			code,
-			redirect_uri: `${origin}/connections/callback`,
-			host_prefix: "fleetb-",
-		},
+	});
+	expect(Object.keys(queued?.args ?? {}).sort()).toEqual([
+		"code",
+		"code_verifier",
+		"redirect_uri",
+	]);
+	expect(queued?.args).toMatchObject({
+		code,
+		redirect_uri: `${origin}/connections/callback`,
 	});
 	const verifier = queued?.args.code_verifier ?? "";
 	expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+	// The worker finishes it: the page refetches without a reload.
+	await call("/finish-connect", {
+		state: "done",
+		output: "homelab fleet: code swapped\ndomains: a.example example.com",
+	});
+	const select = page.getByLabel("Domain", { exact: true });
+	await expect(select).toHaveValue("example.com");
+	await expect(select.locator("option")).toHaveText([
+		"a.example",
+		"example.com",
+	]);
+	await expect(page.getByLabel("Host prefix")).toHaveValue("");
+	await expect(page.getByTestId("preview")).toHaveText(
+		"Boxes will be reached at <site>.example.com",
+	);
+	await page.getByLabel("Host prefix").fill("-bad");
+	await expect(page.getByTestId("host_prefix-error")).toBeVisible();
+	await expect(
+		page.getByRole("button", { name: "Use this domain" }),
+	).toBeDisabled();
+	await page.getByLabel("Host prefix").fill("fleetb-");
+	await select.selectOption("a.example");
+	await expect(page.getByTestId("preview")).toHaveText(
+		"Boxes will be reached at fleetb-<site>.a.example",
+	);
+	await page.getByRole("button", { name: "Use this domain" }).click();
+	await expect(page.getByTestId("queued")).toContainText("Switch queued.");
+	await expect(page.getByTestId("pick-domain")).toHaveCount(0);
+	const stored = await storedRequests();
+	expect(stored.map((r) => [r.kind, r.args])).toEqual([
+		["connect", queued?.args],
+		["use-domain", { domain: "a.example", host_prefix: "fleetb-" }],
+	]);
 
 	// The state is good once only.
 	await page.goto(callback);
 	await expect(page.getByTestId("connect-error")).toContainText(
 		"unknown or was used already",
 	);
-	expect(await storedRequests()).toHaveLength(1);
+	expect(await storedRequests()).toHaveLength(2);
 
 	await page.goto("/connections/callback?error=access_denied&state=x");
 	await expect(page.getByTestId("connect-error")).toHaveText(
@@ -284,9 +321,31 @@ test("Sign in with Cloudflare sends PKCE to Cloudflare, and the callback queues 
 	);
 
 	await page.goto("/history");
-	await expect(page.getByTestId("request")).toContainText("Connect Cloudflare");
+	await expect(page.getByTestId("request").first()).toContainText("Use domain");
 	const html = await page.content();
 	expect(html).not.toContain(code);
 	expect(html).not.toContain(verifier);
 	expect(errors).toEqual([]);
+});
+
+test("a connect that failed shows why and offers Change domain again", async ({
+	browser,
+}) => {
+	await call("/cloudflare-app", { client_id: "e2e-client-1" });
+	const page = await signedInPage(browser, who, "/connections");
+	await expect(page.getByTestId("current-domain")).toHaveText("No domain yet.");
+	const state = new URL(
+		(await hopsFrom(page, "/connections/connect")).at(-1)?.href ?? "",
+	).searchParams.get("state");
+	await page.goto(`/connections/callback?code=e2e-code-1&state=${state}`);
+	await expect(page.getByTestId("reading")).toBeVisible();
+	await call("/finish-connect", {
+		state: "failed",
+		output:
+			"homelab fleet: Cloudflare refused the code: invalid_grant\nexit code 1",
+	});
+	await expect(page.getByTestId("choice-failed")).toHaveText(
+		"homelab fleet: Cloudflare refused the code: invalid_grant",
+	);
+	await expect(page.getByRole("link", { name: "Change domain" })).toBeVisible();
 });

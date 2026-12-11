@@ -4,13 +4,9 @@
  * The Fleet admin, a member of the client's account, signs in as themselves
  * and picks that account; Cloudflare sends the browser back to
  * CALLBACK_PATH with a code, and the worker's `homelab fleet connection
- * connect` swaps it for a token. Client safe: no server imports, so the
- * Connections page builds the same links.
+ * connect` swaps it and lists the domains the sign-in sees. Client safe:
+ * no server imports.
  */
-import { z } from "zod";
-
-import { CONNECT_HOST_PREFIX_RE, DOMAIN_RE } from "./fleet";
-
 export const AUTHORIZE_URL = "https://dash.cloudflare.com/oauth2/auth";
 export const CONNECT_PATH = "/connections/connect";
 export const CALLBACK_PATH = "/connections/callback";
@@ -72,27 +68,4 @@ export async function authorizeUrl(opts: {
 		code_challenge_method: "S256",
 	}).toString();
 	return url.href;
-}
-
-/** The query of CONNECT_PATH. An empty domain means none. */
-export const connectQuery = z.object({
-	host_prefix: z
-		.string()
-		.regex(CONNECT_HOST_PREFIX_RE, "letters, digits and dashes, no dot")
-		.default(""),
-	domain: z
-		.string()
-		.optional()
-		.transform((value) => (value ? value : null))
-		.pipe(
-			z.string().regex(DOMAIN_RE, "a domain such as example.com").nullable(),
-		),
-});
-export type ConnectQuery = z.infer<typeof connectQuery>;
-
-/** CONNECT_PATH with a checked query; a null domain is left out. */
-export function connectPath(query: ConnectQuery): string {
-	const params = new URLSearchParams({ host_prefix: query.host_prefix });
-	if (query.domain !== null) params.set("domain", query.domain);
-	return `${CONNECT_PATH}?${params}`;
 }

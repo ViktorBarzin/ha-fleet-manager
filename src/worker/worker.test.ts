@@ -263,19 +263,19 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		).toEqual(["client-1"]);
 	});
 
-	test("Connect sends the code and verifier on stdin as JSON, erases them, then refreshes connections and status", async () => {
+	test("Connect sends the code and verifier on stdin as JSON, erases them and keeps the domains it printed", async () => {
 		const w = worker();
 		await w.init();
 		const id = await queue("connect", null, {
 			code: CODE,
 			code_verifier: VERIFIER,
 			redirect_uri: CALLBACK,
-			host_prefix: "fleet-",
 		});
 		await w.processNext();
 		const row = await request(id);
 		expect(row.state).toBe("done");
-		expect(row.args).toEqual({ redirect_uri: CALLBACK, host_prefix: "fleet-" });
+		expect(row.args).toEqual({ redirect_uri: CALLBACK });
+		expect(row.output).toContain("domains: example.com example.org");
 		expect(JSON.parse(readFileSync(join(dir, "stdin"), "utf8"))).toEqual({
 			code: CODE,
 			code_verifier: VERIFIER,
@@ -283,29 +283,45 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		const all = calls().join("\n");
 		expect(all).not.toContain(CODE);
 		expect(all).not.toContain(VERIFIER);
+		// It mints nothing and moves nothing: no status poll, no refresh.
 		expect(calls().slice(3)).toEqual([
-			`fleet connection connect --redirect-uri=${CALLBACK} --host-prefix=fleet-`,
-			"fleet status --json",
-			"fleet connection list --json",
-			"fleet connection app show --json",
+			`fleet connection connect --redirect-uri=${CALLBACK}`,
 		]);
-		expect(slack).toEqual(["HA fleet: Cloudflare account connected by admin"]);
+		expect(slack).toEqual([]);
 
 		const failing = worker({ FAKE_FAIL: "connect" });
 		const failed = await queue("connect", null, {
 			code: CODE,
 			code_verifier: VERIFIER,
 			redirect_uri: CALLBACK,
-			host_prefix: "",
 		});
 		await failing.processNext();
 		expect((await request(failed)).state).toBe("failed");
-		expect((await request(failed)).args).toEqual({
-			redirect_uri: CALLBACK,
-			host_prefix: "",
+		expect((await request(failed)).args).toEqual({ redirect_uri: CALLBACK });
+	});
+
+	test("Use domain runs connection use, then refreshes connections and status, and tells Slack", async () => {
+		const w = worker();
+		await w.init();
+		const id = await queue("use-domain", null, {
+			domain: "example.org",
+			host_prefix: "fleet-",
 		});
+		await w.processNext();
+		expect((await request(id)).state).toBe("done");
+		expect(calls().slice(3)).toEqual([
+			"fleet connection use example.org --host-prefix=fleet-",
+			"fleet status --json",
+			"fleet connection list --json",
+			"fleet connection app show --json",
+		]);
+		expect(slack).toEqual(["HA fleet: domain example.org chosen by admin"]);
+
+		const failing = worker({ FAKE_FAIL: "use" });
+		await queue("use-domain", null, { domain: "example.org", host_prefix: "" });
+		await failing.processNext();
 		expect(slack.at(-1)).toBe(
-			"HA fleet: connecting a Cloudflare account failed (asked by admin)",
+			"HA fleet: switching to example.org failed (asked by admin)",
 		);
 	});
 

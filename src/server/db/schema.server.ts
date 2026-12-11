@@ -127,8 +127,6 @@ export const cloudflareSignIns = pgTable("cloudflare_sign_ins", {
 	state: text("state").primaryKey(),
 	/** The PKCE verifier: 32 random bytes, base64url. */
 	codeVerifier: text("code_verifier").notNull(),
-	hostPrefix: text("host_prefix").notNull(),
-	domain: text("domain"),
 	/** The Fleet admin's username. */
 	who: text("who").notNull(),
 	createdAt: at("created_at").defaultNow().notNull(),
