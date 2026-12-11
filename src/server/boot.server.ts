@@ -84,6 +84,8 @@ const entryShape = z.object({
 	last_seen_at: at.nullable(),
 	claimed_at: at.nullable(),
 	ready_at: at.nullable(),
+	// A boot server from before Locked reports sends none.
+	locked_at: at.nullable().optional(),
 });
 const entriesBody = z.object({ entries: z.array(z.unknown()) });
 

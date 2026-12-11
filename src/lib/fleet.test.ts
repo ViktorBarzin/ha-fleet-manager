@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+	boxWarnings,
 	cloudflareDomain,
 	domainChoice,
 	enrollInput,
@@ -298,6 +299,62 @@ describe("siteStatus", () => {
 	test("needs the domain fields the CLI prints", () => {
 		const { follows_default: _, ...without } = good;
 		expect(siteStatus.safeParse(without).success).toBe(false);
+	});
+
+	test("a Run from an old Box, without the disk fields, reads them as unknown", () => {
+		const parsed = siteStatus.parse(good);
+		expect(parsed.run).toMatchObject({
+			secure_boot: null,
+			encrypted: null,
+			sealed: null,
+		});
+	});
+
+	test("takes the disk fields as true, false or null", () => {
+		const parsed = siteStatus.parse({
+			...good,
+			run: { ...good.run, secure_boot: false, encrypted: true, sealed: null },
+		});
+		expect(parsed.run).toMatchObject({
+			secure_boot: false,
+			encrypted: true,
+			sealed: null,
+		});
+		expect(
+			siteStatus.safeParse({
+				...good,
+				run: { ...good.run, encrypted: "yes" },
+			}).success,
+		).toBe(false);
+	});
+});
+
+describe("boxWarnings", () => {
+	const run = {
+		result: "ok" as const,
+		rc: 0,
+		finished_at: null,
+		release: null,
+		ha_version: null,
+		secure_boot: null,
+		encrypted: null,
+		sealed: null,
+	};
+
+	test("warns only on an explicit false", () => {
+		expect(
+			boxWarnings({ ...run, secure_boot: false, encrypted: false }),
+		).toEqual(["Secure Boot is off", "Disk not encrypted"]);
+		expect(boxWarnings({ ...run, secure_boot: true, encrypted: true })).toEqual(
+			[],
+		);
+		expect(boxWarnings(run)).toEqual([]);
+		expect(boxWarnings(null)).toEqual([]);
+	});
+
+	test("a Run stored before the disk fields existed warns about nothing", () => {
+		const { secure_boot: _s, encrypted: _e, sealed: _x, ...old } = run;
+		expect(boxWarnings(old)).toEqual([]);
 	});
 });
 

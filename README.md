@@ -14,17 +14,19 @@ It is two processes from one repo, on the default app stack (ADR-0001):
 | worker | `ghcr.io/viktorbarzin/ha-fleet-manager-worker` (`Dockerfile.worker`) | claims one queued Request at a time, checks it again, runs `homelab fleet ...`; polls `homelab fleet status --json` and `homelab fleet domain list --json` every 10 minutes; tells Slack what changed |
 
 The web app has no Kubernetes rights and no Vault write. It reads Vault
-`secret/ha-fleet-login/<slug>` only, for Show logins, and only for a Fleet
-admin who signed in within the last 10 minutes; each reveal is a `reveals`
-row. The worker holds the admin keys. Plan:
+`secret/ha-fleet-login/<slug>` for Show logins and
+`secret/ha-fleet/_recovery/<slug>` for Show Recovery key, and only for a
+Fleet admin who signed in within the last 10 minutes; each reveal is a
+`reveals` row with its `kind`, `login` or `recovery`. Until the web role may
+read `_recovery`, Vault's 403 shows as a message on the Site page. The worker holds the admin keys. Plan:
 `https://pages.viktorbarzin.me/shared/2026-12-09-ha-fleet-manager.html`.
 
 ## Pages
 
 | page | what |
 |---|---|
-| Fleet `/` | every Site from `site_status` and `planned_sites`, with its Stage (`src/lib/stages.ts`) and counts per Stage state, Service tag, Domain (and "own domain" when it does not follow the default), VPN online and last seen, last apply, Release, HA version; Apply config now, Apply config to all. A click anywhere in a row opens the Site |
-| Site `/sites/<slug>` | Progress: the six steps with their times; status, Apply config now, Rotate tunnel; Domain: the hostname, whether the Box follows the fleet default, and a picker that moves this Box only (below); Show logins, enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first). A Planned Site shows its domain, a Profile dropdown (its plan's profile preselected) and a Service tag box that enroll it, and Delete this plan |
+| Fleet `/` | every Site from `site_status` and `planned_sites`, with its Stage (`src/lib/stages.ts`) and counts per Stage state, Service tag, Domain (and "own domain" when it does not follow the default), VPN online and last seen, last apply, Release, HA version, and the warnings "Secure Boot is off" and "Disk not encrypted"; Apply config now, Apply config to all. A click anywhere in a row opens the Site |
+| Site `/sites/<slug>` | Progress: the six steps with their times; status, Apply config now, Rotate tunnel; Domain: the hostname, whether the Box follows the fleet default, and a picker that moves this Box only (below); warnings "Secure Boot is off" and "Disk not encrypted" when the last Run says so; for a Locked Box, the parts of the Boot chain that changed (PCRs from the newest `locked` event) and what to do; Show logins, Show Recovery key (the key of the Site's current Service tag), enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first). A Planned Site shows its domain, a Profile dropdown (its plan's profile preselected) and a Service tag box that enroll it, and Delete this plan |
 | Enroll `/enroll` | slug, Service tag, Profile, Location, time zone, checked with the CLI's patterns (`src/lib/fleet.ts`); Profile is a dropdown of the fleet repo's profiles (below), preselected on `wyse-5070` when listed; and the Domain picker, which starts on "Fleet default"; an empty Service tag saves a Planned Site, which keeps the domain for its Enroll |
 | How it works `/how` | the six steps, who does each and how long it took on the test Box, a diagram of the parts, and what a client does so the Boxes can use their domain |
 | Connections `/connections` | the fleet default domain: where Boxes that follow the default are reached (`<host prefix><site>.<domain>`); a dropdown of the domains the fleet's Cloudflare key sees (not yet active ones listed but disabled), an optional host prefix, a preview, and Set fleet default (below) |
@@ -39,6 +41,9 @@ A Stage comes from what the app already has: the Site's plan, its newest
 Enroll Request, the boot server's entry for its Service tag
 (`GET /api/admin/entries`, read token) and its events, and the last status
 poll. The boot server has no push, so the Site page polls it every 30 s.
+A Box is Locked while its entry has `locked_at` and no status poll since then
+has seen it online; Locked comes before a failed configuration, a failed
+apply and Offline.
 
 The stick image is `public/ha-fleet-usb.img`, a copy of the fleet repo's
 `usb/ha-fleet-usb.img` (`ha-fleet/fleet` commit 0a9687f). When that image
@@ -138,6 +143,7 @@ Web app: the `tanstack_app` module's env contract (infra
 | `VAULT_AUTH_PATH` | `kubernetes` | the auth mount |
 | `VAULT_K8S_TOKEN_FILE` | the mounted service account token | the JWT for the login |
 | `VAULT_LOGIN_PREFIX` | `ha-fleet-login` | under KV mount `secret` |
+| `VAULT_RECOVERY_PREFIX` | `ha-fleet/_recovery` | the Recovery keys, under KV mount `secret` |
 
 Worker:
 

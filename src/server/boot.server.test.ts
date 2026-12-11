@@ -28,6 +28,17 @@ beforeAll(() => {
 							ready_at: null,
 							not_seen_notified: false,
 						},
+						{
+							serial: "LOCK123",
+							slug: "site-2",
+							state: "ready",
+							expires_at: "2027-01-08T10:00:00.000Z",
+							created_at: "2026-12-09T10:00:00.000Z",
+							last_seen_at: "2026-12-09T11:00:00.000Z",
+							claimed_at: "2026-12-09T10:30:00.000Z",
+							ready_at: "2026-12-09T10:45:00.000Z",
+							locked_at: "2026-12-09T11:55:00.000Z",
+						},
 						{ serial: "BAD", slug: "x", state: "weird" },
 					],
 				});
@@ -149,7 +160,7 @@ test("bootEntries keeps each well-formed entry, by Service tag, with only the St
 		readToken: "read-token",
 	});
 	if (!result.ok) throw new Error(result.reason);
-	expect([...result.entries.keys()]).toEqual(["ABC1234"]);
+	expect([...result.entries.keys()]).toEqual(["ABC1234", "LOCK123"]);
 	expect(result.entries.get("ABC1234")).toEqual({
 		serial: "ABC1234",
 		slug: "site-1",
@@ -161,6 +172,15 @@ test("bootEntries keeps each well-formed entry, by Service tag, with only the St
 		ready_at: null,
 	});
 	expect(auth.at(-1)).toBe("Bearer read-token");
+});
+
+test("bootEntries reads locked_at, and an entry from an older boot server has none", async () => {
+	const result = await bootEntries(settings());
+	if (!result.ok) throw new Error(result.reason);
+	expect(result.entries.get("LOCK123")?.locked_at).toBe(
+		"2026-12-09T11:55:00.000Z",
+	);
+	expect(result.entries.get("ABC1234")?.locked_at ?? null).toBeNull();
 });
 
 test("bootEntries says why when there is no boot server", async () => {

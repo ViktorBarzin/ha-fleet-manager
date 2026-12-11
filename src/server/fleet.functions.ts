@@ -44,6 +44,7 @@ import {
 	type ProfileSource,
 	profileSource,
 } from "./profiles.server";
+import { revealRecovery } from "./recovery.server";
 import { createVaultReader, type VaultReader } from "./vault.server";
 
 const slug = z.string().regex(SLUG_RE);
@@ -324,4 +325,56 @@ export const showLogins = createServerFn({ method: "POST" })
 					kind: "unavailable" as const,
 					reason: "no logins in Vault for this Site yet",
 				};
+	});
+
+/**
+ * The Recovery key of the Site's current Service tag, for a person at a
+ * Locked Box. Needs a sign-in within the last 10 minutes; logged in
+ * `reveals`. Until the web role may read the keys, Vault's 403 is a message.
+ */
+export const showRecoveryKey = createServerFn({ method: "POST" })
+	.validator(z.object({ slug, returnTo }))
+	.handler(async ({ data }) => {
+		const http = getRequest();
+		const user = await requireFleetAdmin(http);
+		const again = await staleSignIn(http, user, data.returnTo);
+		if (again) return { kind: "sign-in-again" as const, url: again };
+		const reader = vaultReader();
+		if (reader === null)
+			return {
+				kind: "unavailable" as const,
+				reason: "Vault is not configured.",
+			};
+		const db = pool.getDb();
+		const [site, plan] = await Promise.all([
+			getSite(db, data.slug),
+			getPlan(db, data.slug),
+		]);
+		const serviceTag = site?.status.serial ?? plan?.serviceTag ?? null;
+		if (serviceTag === null)
+			return {
+				kind: "unavailable" as const,
+				reason: "The Site has no Service tag yet.",
+			};
+		const answer = await revealRecovery(
+			db,
+			reader,
+			user.username,
+			data.slug,
+			serviceTag,
+		);
+		switch (answer.kind) {
+			case "done":
+				return answer;
+			case "none":
+				return {
+					kind: "unavailable" as const,
+					reason: "No Recovery key for this Box.",
+				};
+			case "denied":
+				return {
+					kind: "unavailable" as const,
+					reason: `Vault refused the read (403): the fleet manager may not read Recovery keys yet. An infra admin can read it at secret/ha-fleet/_recovery/${data.slug}.`,
+				};
+		}
 	});

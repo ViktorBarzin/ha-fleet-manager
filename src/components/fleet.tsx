@@ -2,7 +2,7 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
-import type { RequestState, RunStatus } from "#/lib/fleet";
+import { boxWarnings, type RequestState, type RunStatus } from "#/lib/fleet";
 import { cn } from "#/lib/utils";
 
 /** "3 min ago", "2 h ago", "4 days ago"; empty for null. */
@@ -169,5 +169,20 @@ export function Queued({ text }: { text: string }) {
 			</Link>
 			.
 		</output>
+	);
+}
+
+/** "Secure Boot is off", "Disk not encrypted": only for an explicit false in the last Run. */
+export function BoxWarnings({ run }: { run: RunStatus | null }) {
+	const warnings = boxWarnings(run);
+	if (warnings.length === 0) return null;
+	return (
+		<span className="flex flex-wrap gap-1">
+			{warnings.map((warning) => (
+				<Badge key={warning} kind="bad" testId="box-warning">
+					{warning}
+				</Badge>
+			))}
+		</span>
 	);
 }

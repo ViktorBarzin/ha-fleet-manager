@@ -87,6 +87,6 @@ export async function revealLogins(
 					}
 				: null,
 	};
-	await db.insert(reveals).values({ who, slug });
+	await db.insert(reveals).values({ who, slug, kind: "login" });
 	return shown;
 }

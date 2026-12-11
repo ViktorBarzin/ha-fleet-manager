@@ -64,6 +64,13 @@
       "when": 1797017769679,
       "tag": "0008_domain_per_box",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797026800449,
+      "tag": "0009_reveal_kind",
+      "breakpoints": true
     }
   ]
 }

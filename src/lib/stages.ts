@@ -16,6 +16,8 @@ export interface BootEntry {
 	last_seen_at: string | null;
 	claimed_at: string | null;
 	ready_at: string | null;
+	/** When the Box sent a Locked report; absent from an older boot server. */
+	locked_at?: string | null;
 }
 
 export interface BootEvent {
@@ -33,6 +35,8 @@ export interface StageInput {
 	/** The latest Enrollment's events, newest first; null on the Fleet list. */
 	events: BootEvent[] | null;
 	status: SiteStatus | null;
+	/** When the worker polled `status`; null without a status. */
+	polledAt: string | null;
 }
 
 export const STEPS = [
@@ -64,7 +68,50 @@ export interface Stage {
 	since: string | null;
 	/** A failure's log from the Box, after its first line (the detail). */
 	log: string | null;
+	/** The TPM refused to unlock the disk: a person must type the Recovery key. */
+	locked: boolean;
 	steps: Step[];
+}
+
+/** What each PCR the Boot chain is sealed to covers, in plain words. */
+export const PCR_MEANINGS: Record<number, string> = {
+	4: "boot loader or kernel image",
+	7: "Secure Boot",
+	8: "kernel command line",
+	9: "kernel or initrd files",
+};
+
+export interface LockedReport {
+	at: string;
+	/** The PCRs that changed; null when the Box could not tell. */
+	pcrs: number[] | null;
+}
+
+/** The newest Locked report in the events (newest first): `PCR 4, 9` or `PCR unknown`. */
+export function lockedReport(events: BootEvent[] | null): LockedReport | null {
+	const event = events?.find((e) => e.kind === "locked");
+	if (!event) return null;
+	const match = /^PCR (\d{1,2}(?:, \d{1,2})*)$/.exec(event.detail ?? "");
+	const pcrs = match?.[1]?.split(", ").map(Number) ?? null;
+	return { at: event.at, pcrs };
+}
+
+/**
+ * Locked: the boot server has a Locked report, and no status poll since
+ * then has seen the Box online.
+ */
+function isLocked(
+	entry: BootEntry | null,
+	status: SiteStatus | null,
+	polledAt: string | null,
+): boolean {
+	const lockedAt = entry?.locked_at;
+	if (!lockedAt) return false;
+	const seenSince =
+		status?.online === true &&
+		polledAt !== null &&
+		Date.parse(polledAt) > Date.parse(lockedAt);
+	return !seenSince;
 }
 
 /** A cause from the Box: its first line, and the rest as the log. */
@@ -89,7 +136,8 @@ function eventAt(events: BootEvent[] | null, kind: string): string | null {
 }
 
 export function siteStage(input: StageInput): Stage {
-	const { now, plan, enroll, entry, events, status } = input;
+	const { now, plan, enroll, entry, events, status, polledAt } = input;
+	const locked = isLocked(entry, status, polledAt);
 	// A status means the fleet has the Site; with a Run (an apply), its install is behind it.
 	const installedBefore = status?.run != null;
 	const live = status?.online === true && status.run?.result === "ok";
@@ -139,7 +187,7 @@ export function siteStage(input: StageInput): Stage {
 		detail: string,
 		since: string | null,
 		log: string | null = null,
-	): Stage => ({ step, state, title, detail, since, log, steps });
+	): Stage => ({ step, state, title, detail, since, log, locked, steps });
 
 	if (!done.tag)
 		return of(
@@ -163,6 +211,13 @@ export function siteStage(input: StageInput): Stage {
 			enroll?.at ?? null,
 		);
 	}
+	if (locked)
+		return of(
+			"problem",
+			"Locked",
+			"The Box's disk did not unlock by itself, because its Boot chain changed. Reveal the Recovery key and give it to the person at the Box.",
+			entry?.locked_at ?? null,
+		);
 	if (entry?.state === "failed") {
 		const failed = events?.find((e) => e.kind === "failed");
 		const why = cause(

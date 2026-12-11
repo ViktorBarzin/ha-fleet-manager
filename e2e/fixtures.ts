@@ -55,6 +55,12 @@ export interface SeedSite {
 	own?: { domain: string; host_prefix: string };
 	/** What the last status poll could not read, shown in red under the slug. */
 	error?: string;
+	/** The disk fields of the last Run; unset is an old Box that prints none. */
+	disk?: {
+		secure_boot: boolean | null;
+		encrypted: boolean | null;
+		sealed: boolean | null;
+	};
 }
 
 /** A Site's status row, as the worker writes it after a poll. */
@@ -64,6 +70,7 @@ export async function seedSite({
 	result = "ok",
 	own,
 	error,
+	disk,
 }: SeedSite): Promise<void> {
 	const domain = own ?? { domain: "example.com", host_prefix: "fleet-" };
 	await call("/site", {
@@ -82,6 +89,7 @@ export async function seedSite({
 				finished_at: new Date(Date.now() - 20 * 60_000).toISOString(),
 				release: "4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d",
 				ha_version: "2026.12.1",
+				...disk,
 			},
 			error: error ?? null,
 		},

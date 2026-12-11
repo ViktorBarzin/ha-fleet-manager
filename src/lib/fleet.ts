@@ -19,6 +19,9 @@ export const HOST_PREFIX_RE = /^([a-z0-9][a-z0-9-]{0,29})?$/;
 /** Cloudflare account and zone IDs. */
 export const CLOUDFLARE_ID_RE = /^[a-f0-9]{32}$/;
 export const RELEASE_RE = /^[a-f0-9]{40}$/;
+/** A Recovery key: 8 groups of 8 modhex letters, the systemd-cryptenroll format. */
+export const RECOVERY_KEY_RE =
+	/^[cbdefghijklnrtuv]{8}(?:-[cbdefghijklnrtuv]{8}){7}$/;
 
 /** Every kind this release runs. The History may hold older kinds too (kindLabel). */
 export const REQUEST_KINDS = [
@@ -256,8 +259,32 @@ export const runStatus = z.object({
 		.string()
 		.regex(/^[0-9A-Za-z.+-]{1,40}$/)
 		.nullable(),
+	// Null: unknown, or a Box from before these fields.
+	/** Secure Boot is on. */
+	secure_boot: z.boolean().nullable().default(null),
+	/** The root disk is on LUKS. */
+	encrypted: z.boolean().nullable().default(null),
+	/** A TPM2 token is enrolled on the root volume. */
+	sealed: z.boolean().nullable().default(null),
 });
-export type RunStatus = z.infer<typeof runStatus>;
+type DiskFields = "secure_boot" | "encrypted" | "sealed";
+/**
+ * A Run as pages read it from site_status: a row the worker stored before
+ * the disk fields existed has none of them, so they may be absent there.
+ */
+export type RunStatus = Omit<z.infer<typeof runStatus>, DiskFields> &
+	Partial<Pick<z.infer<typeof runStatus>, DiskFields>>;
+
+/**
+ * What the Fleet admin should know about a Box's last Run: only an explicit
+ * false warns. A Run stored before these fields existed has none of them.
+ */
+export function boxWarnings(run: RunStatus | null): string[] {
+	const warnings: string[] = [];
+	if (run?.secure_boot === false) warnings.push("Secure Boot is off");
+	if (run?.encrypted === false) warnings.push("Disk not encrypted");
+	return warnings;
+}
 
 /** One element of `homelab fleet status --json`. */
 export const siteStatus = z.object({
@@ -283,7 +310,10 @@ export const siteStatus = z.object({
 	run: runStatus.nullable(),
 	error: z.string().max(500).nullable(),
 });
-export type SiteStatus = z.infer<typeof siteStatus>;
+/** One Site's status as stored; its Run may predate the disk fields. */
+export type SiteStatus = Omit<z.infer<typeof siteStatus>, "run"> & {
+	run: RunStatus | null;
+};
 
 /**
  * One element of `available` in `homelab fleet domain list --json`: a

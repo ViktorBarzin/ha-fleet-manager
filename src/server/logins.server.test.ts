@@ -88,6 +88,7 @@ function reader() {
 		authPath: "kubernetes",
 		tokenFile,
 		loginPrefix: "ha-fleet-login",
+		recoveryPrefix: "ha-fleet/_recovery",
 	});
 }
 
@@ -118,7 +119,9 @@ describe.skipIf(!adminUrl)("revealLogins", () => {
 			console: { username: "fleet", password: "console-pass" },
 		});
 		const rows = await t.db.select().from(reveals);
-		expect(rows.map((r) => [r.who, r.slug])).toEqual([["viktor", "site-1"]]);
+		expect(rows.map((r) => [r.who, r.slug, r.kind])).toEqual([
+			["viktor", "site-1", "login"],
+		]);
 	});
 
 	test("a Site made before the console login shows the other logins and no console", async () => {

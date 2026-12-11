@@ -47,6 +47,16 @@ const E2E_LOGINS = {
 	console_password: "e2e-console-password",
 	hostname: "fleet-site-1.example.com",
 };
+// The Recovery keys at secret/ha-fleet/_recovery/site-1, or the answer a
+// spec sets through /vault-recovery: "absent" (404) or "denied" (403, the web
+// role without its read grant).
+const E2E_RECOVERY = {
+	OLDTAG1:
+		"cccccccc-bbbbbbbb-dddddddd-eeeeeeee-ffffffff-gggggggg-hhhhhhhh-iiiiiiii",
+	ABC1234:
+		"cbdefghi-jklnrtuv-cbdefghi-jklnrtuv-cbdefghi-jklnrtuv-cbdefghi-jklnrtuv",
+};
+let recoveryState: "ok" | "absent" | "denied" = "ok";
 const vault = Bun.serve({
 	hostname: "127.0.0.1",
 	port: 0,
@@ -60,6 +70,15 @@ const vault = Bun.serve({
 			return new Response("{}", { status: 403 });
 		if (pathname === "/v1/secret/data/ha-fleet-login/site-1")
 			return Response.json({ data: { data: E2E_LOGINS } });
+		if (pathname === "/v1/secret/data/ha-fleet/_recovery/site-1") {
+			if (recoveryState === "denied")
+				return Response.json(
+					{ errors: ["permission denied"] },
+					{ status: 403 },
+				);
+			if (recoveryState === "ok")
+				return Response.json({ data: { data: E2E_RECOVERY } });
+		}
 		return new Response("{}", { status: 404 });
 	},
 });
@@ -233,6 +252,10 @@ const control = Bun.serve({
 			bootState = body as typeof bootState;
 			return Response.json({ ok: true });
 		}
+		if (pathname === "/vault-recovery") {
+			recoveryState = body.state as typeof recoveryState;
+			return Response.json({ ok: true });
+		}
 		if (pathname === "/profiles") {
 			// The profiles/ files Forgejo lists, or the status it answers.
 			profilesState = {
@@ -248,6 +271,7 @@ const control = Bun.serve({
 		}
 		if (pathname === "/reset") {
 			bootState = { entries: [], events: {} };
+			recoveryState = "ok";
 			profilesState = { names: PROFILES, status: 200 };
 			await database.client`delete from planned_sites`;
 			await database.client`delete from requests`;
@@ -258,7 +282,7 @@ const control = Bun.serve({
 		}
 		if (pathname === "/reveals") {
 			const rows =
-				await database.client`select who, slug from reveals order by id`;
+				await database.client`select who, slug, kind from reveals order by id`;
 			return Response.json({ reveals: rows });
 		}
 		if (pathname === "/kill-listen") {

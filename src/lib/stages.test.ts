@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 
 import type { SiteStatus } from "./fleet";
-import { type BootEntry, type StageInput, siteStage } from "./stages";
+import {
+	type BootEntry,
+	lockedReport,
+	PCR_MEANINGS,
+	type StageInput,
+	siteStage,
+} from "./stages";
 
 const NOW = new Date("2026-12-09T12:00:00Z");
 const RUN = {
@@ -10,6 +16,9 @@ const RUN = {
 	finished_at: "2026-12-09T11:50:00Z",
 	release: "a".repeat(40),
 	ha_version: "2026.12.1",
+	secure_boot: null,
+	encrypted: null,
+	sealed: null,
 };
 
 function entry(over: Partial<BootEntry> = {}): BootEntry {
@@ -50,6 +59,7 @@ function stage(over: Partial<StageInput>) {
 		entry: null,
 		events: null,
 		status: null,
+		polledAt: "2026-12-09T11:59:30Z",
 		...over,
 	});
 }
@@ -270,5 +280,134 @@ describe("siteStage", () => {
 	test("a Site with a status but no boot entry counts its install as done", () => {
 		const s = stage({ status: status() });
 		expect(s.steps.every((step) => step.done)).toBe(true);
+	});
+
+	describe("Locked", () => {
+		const ready = entry({
+			state: "ready",
+			claimed_at: "2026-12-09T10:30:00Z",
+			ready_at: "2026-12-09T10:45:00Z",
+		});
+		const LOCKED_AT = "2026-12-09T11:55:00Z";
+		const locked = { ...ready, locked_at: LOCKED_AT };
+
+		test("a Box whose TPM refused is Locked until the status poll sees it online again", () => {
+			const s = stage({
+				entry: locked,
+				status: status({ online: false, last_seen: "2026-12-09T11:50:00Z" }),
+			});
+			expect([s.state, s.title, s.since, s.locked]).toEqual([
+				"problem",
+				"Locked",
+				LOCKED_AT,
+				true,
+			]);
+			expect(s.detail).toContain("Recovery key");
+			expect(s.steps.every((step) => step.done)).toBe(true);
+		});
+
+		test("Locked comes before a failed configuration and a failed apply", () => {
+			const failedEntry = stage({
+				entry: { ...locked, state: "failed" },
+				status: status({ online: false }),
+			});
+			expect(failedEntry.title).toBe("Locked");
+			const failedRun = stage({
+				entry: locked,
+				status: status({
+					online: false,
+					run: { ...RUN, result: "failed", rc: 2 },
+				}),
+			});
+			expect(failedRun.title).toBe("Locked");
+		});
+
+		test("a poll from before the lock that saw the Box online does not clear it", () => {
+			const s = stage({
+				entry: locked,
+				status: status({ online: true }),
+				polledAt: "2026-12-09T11:50:00Z",
+			});
+			expect(s.title).toBe("Locked");
+		});
+
+		test("a poll after the lock that sees the Box online clears it", () => {
+			const s = stage({
+				entry: locked,
+				status: status({ online: true }),
+				polledAt: "2026-12-09T11:59:30Z",
+			});
+			expect([s.title, s.locked]).toEqual(["Live", false]);
+		});
+
+		test("a Box polled offline after the lock is still Locked, not Offline", () => {
+			const s = stage({
+				entry: locked,
+				status: status({ online: false }),
+				polledAt: "2026-12-09T11:59:30Z",
+			});
+			expect(s.title).toBe("Locked");
+		});
+
+		test("a Locked Box with no status poll yet is Locked", () => {
+			const s = stage({
+				plan: plan("ABC1234"),
+				entry: locked,
+				status: null,
+				polledAt: null,
+			});
+			expect(s.title).toBe("Locked");
+		});
+
+		test("an entry from a boot server without locked_at is never Locked", () => {
+			expect(stage({ entry: ready, status: status() }).locked).toBe(false);
+			expect(
+				stage({ entry: { ...ready, locked_at: null }, status: status() })
+					.locked,
+			).toBe(false);
+		});
+	});
+});
+
+describe("lockedReport", () => {
+	test("the newest locked event names the changed PCRs", () => {
+		expect(
+			lockedReport([
+				{ kind: "ready", detail: null, at: "2026-12-09T12:00:00Z" },
+				{ kind: "locked", detail: "PCR 4, 9", at: "2026-12-09T11:55:00Z" },
+				{ kind: "locked", detail: "PCR 7", at: "2026-12-08T11:55:00Z" },
+			]),
+		).toEqual({ at: "2026-12-09T11:55:00Z", pcrs: [4, 9] });
+	});
+
+	test("a report that could not tell gives no PCRs", () => {
+		expect(
+			lockedReport([
+				{ kind: "locked", detail: "PCR unknown", at: "2026-12-09T11:55:00Z" },
+			]),
+		).toEqual({ at: "2026-12-09T11:55:00Z", pcrs: null });
+		expect(
+			lockedReport([
+				{ kind: "locked", detail: "<b>junk</b>", at: "2026-12-09T11:55:00Z" },
+			]),
+		).toEqual({ at: "2026-12-09T11:55:00Z", pcrs: null });
+	});
+
+	test("no locked event, or no events, is no report", () => {
+		expect(
+			lockedReport([
+				{ kind: "ready", detail: null, at: "2026-12-09T12:00:00Z" },
+			]),
+		).toBeNull();
+		expect(lockedReport(null)).toBeNull();
+	});
+
+	test("each sealed PCR has a plain meaning", () => {
+		expect(PCR_MEANINGS).toEqual({
+			4: "boot loader or kernel image",
+			7: "Secure Boot",
+			8: "kernel command line",
+			9: "kernel or initrd files",
+		});
 	});
 });

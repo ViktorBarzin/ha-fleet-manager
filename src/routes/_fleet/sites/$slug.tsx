@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { BoxDomainFields } from "#/components/domain-picker";
 import {
+	BoxWarnings,
 	ErrorNote,
 	Online,
 	Queued,
@@ -34,7 +35,12 @@ import {
 	installProgress,
 } from "#/lib/progress";
 import { fleetKeys } from "#/lib/query-keys";
-import { type Stage, siteStage } from "#/lib/stages";
+import {
+	lockedReport,
+	PCR_MEANINGS,
+	type Stage,
+	siteStage,
+} from "#/lib/stages";
 import {
 	dropPlan,
 	enrollPlanned,
@@ -47,6 +53,7 @@ import {
 	runNow,
 	setSiteDomain,
 	showLogins,
+	showRecoveryKey,
 } from "#/server/fleet.functions";
 import type { DomainListView } from "#/server/fleet.server";
 
@@ -102,7 +109,11 @@ function SitePage() {
 		entry: boot?.entry ?? null,
 		events: boot?.events ?? null,
 		status: status ?? null,
+		polledAt: site?.polledAt ?? null,
 	});
+	const locked = stage.locked ? (
+		<LockedNotice events={boot?.events ?? null} />
+	) : null;
 	const header = (
 		<div className="flex flex-wrap items-baseline gap-3">
 			<Link to="/" className="text-sm text-muted-foreground underline">
@@ -132,6 +143,8 @@ function SitePage() {
 			<main className="flex flex-col gap-4">
 				{header}
 				<Progress stage={stage} progress={progress} />
+				{locked}
+				{stage.locked ? <RecoveryKey slug={slug} /> : null}
 				<PlanSection plan={plan} />
 				<RequestList history={history} />
 			</main>
@@ -143,7 +156,10 @@ function SitePage() {
 
 			<Progress stage={stage} progress={progress} />
 
+			{locked}
+
 			<Section title="Status">
+				<BoxWarnings run={status?.run ?? null} />
 				{status ? (
 					<dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-sm">
 						<dt className="text-muted-foreground">Service tag</dt>
@@ -203,6 +219,8 @@ function SitePage() {
 			{status ? <DomainCard slug={slug} status={status} /> : null}
 
 			<Logins slug={slug} />
+
+			<RecoveryKey slug={slug} />
 
 			<Section title="Enrollment events">
 				{events.isPending ? (
@@ -427,6 +445,118 @@ function Logins({ slug }: { slug: string }) {
 					<p className="text-xs text-muted-foreground sm:col-span-2">
 						Home Assistant at https://{answer.hostname}
 					</p>
+				</div>
+			) : null}
+		</Section>
+	);
+}
+
+/** Why the Box is Locked: the parts of the Boot chain its report named, and what to do. */
+function LockedNotice({
+	events,
+}: {
+	events: Parameters<typeof lockedReport>[0];
+}) {
+	const report = lockedReport(events);
+	return (
+		<Section title="Locked">
+			<div className="flex flex-col gap-2 text-sm" data-testid="locked">
+				<p>
+					The Box's disk did not unlock by itself, because its Boot chain
+					changed
+					{report ? (
+						<>
+							{" "}
+							(reported <When iso={report.at} />)
+						</>
+					) : null}
+					.
+				</p>
+				{report?.pcrs?.length ? (
+					<>
+						<p className="text-muted-foreground">What changed:</p>
+						<ul className="list-disc pl-5">
+							{report.pcrs.map((pcr) => (
+								<li key={pcr}>
+									PCR {pcr}: {PCR_MEANINGS[pcr] ?? "another part of the boot"}
+								</li>
+							))}
+						</ul>
+					</>
+				) : (
+					<p className="text-muted-foreground">
+						The Box could not tell which part changed.
+					</p>
+				)}
+				<p className="font-medium">
+					Reveal the Recovery key below and give it to the person at the Box.
+					They type it when the Box asks for it; the Box then Reseals by itself.
+				</p>
+			</div>
+		</Section>
+	);
+}
+
+type RecoveryAnswer = Awaited<ReturnType<typeof showRecoveryKey>>;
+
+/** The Recovery key of the Box's current Service tag, for a person at a Locked Box. */
+function RecoveryKey({ slug }: { slug: string }) {
+	const [answer, setAnswer] = useState<RecoveryAnswer | null>(null);
+	const reveal = useMutation({
+		mutationFn: () =>
+			showRecoveryKey({
+				data: { slug, returnTo: `/sites/${slug}` },
+				headers: headers(),
+			}),
+		onSuccess: setAnswer,
+	});
+	return (
+		<Section
+			title="Recovery key"
+			actions={
+				<Button
+					variant="outline"
+					size="sm"
+					onClick={() => reveal.mutate()}
+					disabled={reveal.isPending}
+				>
+					Show Recovery key
+				</Button>
+			}
+		>
+			<p className="text-sm text-muted-foreground">
+				The key a person types at the Box when it is Locked, for Recovery.
+				Showing it needs a sign-in within the last 10 minutes, and each time is
+				recorded.
+			</p>
+			<ErrorNote error={reveal.error} />
+			{answer?.kind === "sign-in-again" ? (
+				<p className="text-sm" data-testid="recovery-sign-in-again">
+					Your sign-in is older than 10 minutes.{" "}
+					<a href={answer.url} className="underline">
+						Sign in again
+					</a>{" "}
+					to see the Recovery key.
+				</p>
+			) : answer?.kind === "unavailable" ? (
+				<p
+					className="text-sm text-muted-foreground"
+					data-testid="recovery-unavailable"
+				>
+					{answer.reason}
+				</p>
+			) : answer?.kind === "done" ? (
+				<div
+					className="flex flex-col gap-1 rounded-md border p-3 text-sm"
+					data-testid="recovery-key"
+				>
+					<span className="text-muted-foreground">
+						For Service tag{" "}
+						<span className="font-mono">{answer.serviceTag}</span>
+					</span>
+					<code className="break-all text-base font-semibold">
+						{answer.key}
+					</code>
 				</div>
 			) : null}
 		</Section>

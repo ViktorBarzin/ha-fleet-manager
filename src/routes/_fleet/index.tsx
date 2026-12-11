@@ -4,7 +4,13 @@ import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
 import type { MouseEvent } from "react";
 
 import { app } from "#/app.config";
-import { ErrorNote, Online, RunResult, When } from "#/components/fleet";
+import {
+	BoxWarnings,
+	ErrorNote,
+	Online,
+	RunResult,
+	When,
+} from "#/components/fleet";
 import { StageCell } from "#/components/stages";
 import { Button } from "#/components/ui/button";
 import {
@@ -42,7 +48,7 @@ function fleetRows(fleet: Fleet, now: Date): Row[] {
 		fleet.boot.ok ? fleet.boot.entries.map((e) => [e.serial, e]) : [],
 	);
 	const enrolled = new Set(fleet.sites.map((s) => s.status.slug));
-	const rows: Row[] = fleet.sites.map(({ status }) => ({
+	const rows: Row[] = fleet.sites.map(({ status, polledAt }) => ({
 		slug: status.slug,
 		serial: status.serial,
 		status,
@@ -54,6 +60,7 @@ function fleetRows(fleet: Fleet, now: Date): Row[] {
 			entry: entries.get(status.serial) ?? null,
 			events: null,
 			status,
+			polledAt,
 		}),
 	}));
 	for (const plan of fleet.plans) {
@@ -70,6 +77,7 @@ function fleetRows(fleet: Fleet, now: Date): Row[] {
 				entry: plan.serviceTag ? (entries.get(plan.serviceTag) ?? null) : null,
 				events: null,
 				status: null,
+				polledAt: null,
 			}),
 		});
 	}
@@ -223,6 +231,11 @@ function FleetPage() {
 											{row.status?.error ? (
 												<div className="text-xs font-normal text-destructive">
 													{row.status.error}
+												</div>
+											) : null}
+											{row.status ? (
+												<div className="mt-1 font-normal">
+													<BoxWarnings run={row.status.run} />
 												</div>
 											) : null}
 										</td>

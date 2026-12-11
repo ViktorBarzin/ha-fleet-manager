@@ -343,6 +343,8 @@ export interface VaultSettings {
 	tokenFile: string;
 	/** VAULT_LOGIN_PREFIX, default ha-fleet-login (under the KV mount `secret`). */
 	loginPrefix: string;
+	/** VAULT_RECOVERY_PREFIX, default ha-fleet/_recovery: the Recovery keys, one secret per Site. */
+	recoveryPrefix: string;
 }
 
 /** Null when VAULT_ADDR is unset: Show logins says so. */
@@ -357,6 +359,7 @@ export function vaultSettings(): VaultSettings | null {
 			env("VAULT_K8S_TOKEN_FILE") ??
 			"/var/run/secrets/kubernetes.io/serviceaccount/token",
 		loginPrefix: env("VAULT_LOGIN_PREFIX") ?? "ha-fleet-login",
+		recoveryPrefix: env("VAULT_RECOVERY_PREFIX") ?? "ha-fleet/_recovery",
 	};
 }
 

@@ -197,8 +197,86 @@ test("Show logins needs a fresh sign-in, shows the logins with codes and is reco
 	await expect(consoleLogin).toContainText("fleet");
 	await expect(consoleLogin).toContainText("e2e-console-password");
 	expect(await call("/reveals")).toEqual({
-		reveals: [{ who, slug: "site-1" }],
+		reveals: [{ who, slug: "site-1", kind: "login" }],
 	});
+});
+
+test("Show Recovery key needs a fresh sign-in, shows the key for the Box's Service tag and is recorded", async ({
+	browser,
+}) => {
+	await seedSite({ slug: "site-1" });
+	const page = await signedInPage(browser, who, "/sites/site-1");
+	const errors = collectErrors(page);
+	await call("/age-sessions");
+	await page.getByRole("button", { name: "Show Recovery key" }).click();
+	const again = page.getByTestId("recovery-sign-in-again");
+	await expect(again).toBeVisible();
+	expect((await call("/reveals")) as unknown).toEqual({ reveals: [] });
+
+	await again.getByRole("link", { name: "Sign in again" }).click();
+	await expect(page).toHaveURL(/\/sites\/site-1$/);
+	await page.getByRole("button", { name: "Show Recovery key" }).click();
+	const key = page.getByTestId("recovery-key");
+	await expect(key).toContainText(
+		"cbdefghi-jklnrtuv-cbdefghi-jklnrtuv-cbdefghi-jklnrtuv-cbdefghi-jklnrtuv",
+	);
+	await expect(key).toContainText("ABC1234");
+	await expect(key).not.toContainText("cccccccc");
+	expect(await call("/reveals")).toEqual({
+		reveals: [{ who, slug: "site-1", kind: "recovery" }],
+	});
+	expect(errors).toEqual([]);
+});
+
+test("Show Recovery key says so when the Box has none, or Vault refuses the read", async ({
+	browser,
+}) => {
+	await seedSite({ slug: "site-1" });
+	await call("/vault-recovery", { state: "absent" });
+	const page = await signedInPage(browser, who, "/sites/site-1");
+	const errors = collectErrors(page);
+	const button = page.getByRole("button", { name: "Show Recovery key" });
+	await button.click();
+	const note = page.getByTestId("recovery-unavailable");
+	await expect(note).toHaveText("No Recovery key for this Box.");
+
+	await call("/vault-recovery", { state: "denied" });
+	await button.click();
+	await expect(note).toContainText("Vault refused");
+	await expect(page.getByTestId("recovery-key")).toHaveCount(0);
+	expect(await call("/reveals")).toEqual({ reveals: [] });
+	expect(errors).toEqual([]);
+});
+
+test("a Box with Secure Boot off or an unencrypted disk is warned about on the Fleet and its page", async ({
+	browser,
+}) => {
+	await seedSite({
+		slug: "site-1",
+		disk: { secure_boot: false, encrypted: false, sealed: null },
+	});
+	await seedSite({
+		slug: "site-2",
+		disk: { secure_boot: true, encrypted: true, sealed: true },
+	});
+	await seedSite({ slug: "site-3" });
+	const page = await signedInPage(browser, who, "/");
+	const errors = collectErrors(page);
+	const rows = page.getByTestId("site");
+	await expect(rows.nth(0).getByTestId("box-warning")).toHaveText([
+		"Secure Boot is off",
+		"Disk not encrypted",
+	]);
+	await expect(rows.nth(1).getByTestId("box-warning")).toHaveCount(0);
+	await expect(rows.nth(2).getByTestId("box-warning")).toHaveCount(0);
+	await shot(page, "fleet-warnings");
+
+	await rows.nth(0).getByRole("link", { name: "site-1" }).click();
+	await expect(page.getByTestId("box-warning")).toHaveText([
+		"Secure Boot is off",
+		"Disk not encrypted",
+	]);
+	expect(errors).toEqual([]);
 });
 
 test("Enroll starts on the fleet default and can give the Box its own domain and prefix", async ({

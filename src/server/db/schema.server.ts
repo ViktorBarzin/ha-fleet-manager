@@ -78,13 +78,24 @@ export const siteStatus = pgTable("site_status", {
 	polledAt: at("polled_at").notNull(),
 });
 
-export const reveals = pgTable("reveals", {
-	id: bigserial("id", { mode: "number" }).primaryKey(),
-	/** The Fleet admin who opened the logins. */
-	who: text("who").notNull(),
-	slug: text("slug").notNull(),
-	at: at("at").defaultNow().notNull(),
-});
+export const REVEAL_KINDS = ["login", "recovery"] as const;
+export type RevealKind = (typeof REVEAL_KINDS)[number];
+
+export const reveals = pgTable(
+	"reveals",
+	{
+		id: bigserial("id", { mode: "number" }).primaryKey(),
+		/** The Fleet admin who opened the logins or the Recovery key. */
+		who: text("who").notNull(),
+		slug: text("slug").notNull(),
+		/** What was shown: the Site's logins, or the Box's Recovery key. */
+		kind: text("kind").$type<RevealKind>().notNull().default("login"),
+		at: at("at").defaultNow().notNull(),
+	},
+	(table) => [
+		check("reveals_kind", sql`${table.kind} in ('login', 'recovery')`),
+	],
+);
 
 /**
  * A Site the Fleet admins named before the fleet has it: waiting for its

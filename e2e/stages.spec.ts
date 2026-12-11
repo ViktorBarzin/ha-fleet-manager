@@ -328,3 +328,50 @@ test("a failed configuration shows its cause and log under the failed step", asy
 	await shot(page, "install-failed-log");
 	expect(errors).toEqual([]);
 });
+
+test("a Locked Box shows Locked on the Fleet, and its page names the changed parts", async ({
+	browser,
+}) => {
+	await seedSite({ slug: "site-1", online: false, result: "failed" });
+	await call("/boot", {
+		entries: [
+			entry("ABC1234", "site-1", {
+				state: "ready",
+				last_seen_at: minutesAgo(10),
+				claimed_at: minutesAgo(30),
+				ready_at: minutesAgo(20),
+				locked_at: minutesAgo(3),
+			}),
+		],
+		events: {
+			ABC1234: [
+				{ id: 5, kind: "locked", detail: "PCR 4, 9", at: minutesAgo(3) },
+				{ id: 4, kind: "ready", detail: null, at: minutesAgo(20) },
+				{ id: 3, kind: "claimed", detail: null, at: minutesAgo(30) },
+				{ id: 1, kind: "allowed", detail: null, at: minutesAgo(40) },
+			],
+		},
+	});
+	const page = await signedInPage(browser, who, "/");
+	const errors = collectErrors(page);
+	await expect(page.getByTestId("site").getByTestId("stage")).toContainText(
+		"Locked",
+	);
+	await shot(page, "fleet-locked");
+
+	await page.getByRole("link", { name: "site-1" }).click();
+	await expect(page.getByTestId("stage-title")).toHaveText("Locked");
+	const notice = page.getByTestId("locked");
+	await expect(notice.getByRole("listitem")).toHaveText([
+		"PCR 4: boot loader or kernel image",
+		"PCR 9: kernel or initrd files",
+	]);
+	await expect(notice).toContainText(
+		"Reveal the Recovery key below and give it to the person at the Box",
+	);
+	await expect(
+		page.getByRole("button", { name: "Show Recovery key" }),
+	).toBeVisible();
+	await shot(page, "box-locked");
+	expect(errors).toEqual([]);
+});
