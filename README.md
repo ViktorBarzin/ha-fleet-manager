@@ -24,8 +24,8 @@ row. The worker holds the admin keys. Plan:
 | page | what |
 |---|---|
 | Fleet `/` | every Site from `site_status` and `planned_sites`, with its Stage (`src/lib/stages.ts`) and counts per Stage state, Service tag, Domain (and "own domain" when it does not follow the default), VPN online and last seen, last Run, Release, HA version; Run now, Run all |
-| Site `/sites/<slug>` | Progress: the six steps with their times; status, Run now, Rotate tunnel; Domain: the hostname, whether the Box follows the fleet default, and a picker that moves this Box only (below); Show logins, enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first). A Planned Site shows its domain, a Service tag box that enrolls it, and Delete this plan |
-| Enroll `/enroll` | slug, Service tag, Profile, Location, time zone, checked with the CLI's patterns (`src/lib/fleet.ts`), and the Domain picker, which starts on "Fleet default"; an empty Service tag saves a Planned Site, which keeps the domain for its Enroll |
+| Site `/sites/<slug>` | Progress: the six steps with their times; status, Run now, Rotate tunnel; Domain: the hostname, whether the Box follows the fleet default, and a picker that moves this Box only (below); Show logins, enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first). A Planned Site shows its domain, a Profile dropdown (its plan's profile preselected) and a Service tag box that enroll it, and Delete this plan |
+| Enroll `/enroll` | slug, Service tag, Profile, Location, time zone, checked with the CLI's patterns (`src/lib/fleet.ts`); Profile is a dropdown of the fleet repo's profiles (below), preselected on `wyse-5070` when listed; and the Domain picker, which starts on "Fleet default"; an empty Service tag saves a Planned Site, which keeps the domain for its Enroll |
 | How it works `/how` | the six steps, who does each and how long it took on the test Box, a diagram of the parts, and what a client does so the Boxes can use their domain |
 | Connections `/connections` | the fleet default domain: where Boxes that follow the default are reached (`<host prefix><site>.<domain>`); a dropdown of the domains the fleet's Cloudflare key sees (not yet active ones listed but disabled), an optional host prefix, a preview, and Set fleet default (below) |
 | History `/history` | every Request, newest first, with its output |
@@ -47,6 +47,17 @@ the unit test fails until both match. Browsers cannot write a raw image to a
 USB stick, so the page writes the image's files instead (`stickFiles` reads
 the FAT12 image) through the File System Access API. A UEFI firmware boots
 `\EFI\BOOT\BOOTX64.EFI` from the FAT32 stick the same as from the image.
+
+## Profiles
+
+A profile is a `.yml` file under `profiles/` in the public fleet repo
+(`ha-fleet/fleet`, branch `main`); `homelab fleet add --profile=P` fetches
+it. The web app lists them from Forgejo's contents API (no token) and keeps
+the list in memory for 5 minutes (`src/server/profiles.server.ts`). Enroll
+and a Planned Site's page offer only those, and the server refuses a
+profile not in the list, so a typo never reaches the CLI. While Forgejo
+cannot be reached, the page shows that the list could not be loaded and
+nothing can be enrolled or planned.
 
 ## Request kinds and the commands the worker runs
 
@@ -120,6 +131,8 @@ Web app: the `tanstack_app` module's env contract (infra
 |---|---|---|
 | `FLEET_BOOT_URL` | none | the boot server, e.g. `https://fleet-boot.viktorbarzin.me` |
 | `FLEET_READ_TOKEN` or `FLEET_READ_TOKEN_FILE` | none | the boot server's read token (GET routes only) |
+| `FLEET_PROFILES_URL` | the fleet repo's `profiles/` on `main`, Forgejo contents API | where the Profile dropdown is listed from |
+| `FLEET_PROFILES_CACHE_SECONDS` | `300` | how long a profile list is kept; `0` asks every time |
 | `VAULT_ADDR` | none | Vault; unset turns Show logins off |
 | `VAULT_ROLE` | `ha-fleet-web` | the Kubernetes-auth role |
 | `VAULT_AUTH_PATH` | `kubernetes` | the auth mount |

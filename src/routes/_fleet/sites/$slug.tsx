@@ -13,6 +13,7 @@ import {
 	Section,
 	When,
 } from "#/components/fleet";
+import { ProfileField } from "#/components/profile-field";
 import { Timeline } from "#/components/stages";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
@@ -25,12 +26,14 @@ import {
 	type SiteStatus,
 	shortRelease,
 } from "#/lib/fleet";
+import { preselectProfile } from "#/lib/profiles";
 import { fleetKeys } from "#/lib/query-keys";
 import { type Stage, siteStage } from "#/lib/stages";
 import {
 	dropPlan,
 	enrollPlanned,
 	getDomains,
+	getProfiles,
 	getSiteEvents,
 	getSitePage,
 	removeSite,
@@ -476,9 +479,18 @@ function Progress({ stage }: { stage: Stage }) {
 	);
 }
 
-/** A planned Site: type the Service tag to enroll it, or forget the plan. */
+/** A planned Site: pick its profile, type the Service tag to enroll it, or forget the plan. */
 function PlanSection({ plan }: { plan: PlanView }) {
 	const [tag, setTag] = useState("");
+	const [picked, setPicked] = useState<string | null>(null);
+	const profiles = useQuery({
+		queryKey: fleetKeys.profiles,
+		queryFn: () => getProfiles(),
+		enabled: plan.serviceTag === null,
+	});
+	const profileList = profiles.data?.ok ? profiles.data.profiles : [];
+	// The plan's own profile while the fleet repo still has it.
+	const profile = preselectProfile(profileList, picked ?? plan.profile);
 	const [error, setError] = useState<string | null>(null);
 	// The realtime event skips the tab that caused it, so this tab refetches here.
 	const queryClient = useQueryClient();
@@ -490,7 +502,7 @@ function PlanSection({ plan }: { plan: PlanView }) {
 	const enroll = useMutation({
 		mutationFn: (serviceTag: string) =>
 			enrollPlanned({
-				data: { slug: plan.slug, service_tag: serviceTag },
+				data: { slug: plan.slug, service_tag: serviceTag, profile },
 				headers: headers(),
 			}),
 		onSuccess: () => {
@@ -542,27 +554,38 @@ function PlanSection({ plan }: { plan: PlanView }) {
 				</dd>
 			</dl>
 			{plan.serviceTag ? null : (
-				<form
-					className="flex flex-wrap items-end gap-2"
-					onSubmit={submit}
-					noValidate
-				>
-					<label className="flex flex-col gap-1 text-sm" htmlFor="service_tag">
-						Service tag from the label
-						<Input
-							id="service_tag"
-							value={tag}
-							onChange={(e) => {
-								setTag(e.target.value);
-								setError(null);
-							}}
-							className="w-48 font-mono"
-							aria-invalid={error ? true : undefined}
+				<form className="flex flex-col gap-3" onSubmit={submit} noValidate>
+					<div className="max-w-xs">
+						<ProfileField
+							list={profiles.data}
+							value={profile}
+							onChange={setPicked}
 						/>
-					</label>
-					<Button type="submit" disabled={enroll.isPending}>
-						Enroll
-					</Button>
+					</div>
+					<div className="flex flex-wrap items-end gap-2">
+						<label
+							className="flex flex-col gap-1 text-sm"
+							htmlFor="service_tag"
+						>
+							Service tag from the label
+							<Input
+								id="service_tag"
+								value={tag}
+								onChange={(e) => {
+									setTag(e.target.value);
+									setError(null);
+								}}
+								className="w-48 font-mono"
+								aria-invalid={error ? true : undefined}
+							/>
+						</label>
+						<Button
+							type="submit"
+							disabled={enroll.isPending || profileList.length === 0}
+						>
+							Enroll
+						</Button>
+					</div>
 				</form>
 			)}
 			{error ? <p className="text-sm text-destructive">{error}</p> : null}

@@ -9,4 +9,5 @@ export const fleetKeys = {
 	events: (slug: string) => ["events", slug] as const,
 	requests: ["requests"] as const,
 	domains: ["domains"] as const,
+	profiles: ["profiles"] as const,
 };

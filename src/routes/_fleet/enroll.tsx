@@ -5,6 +5,7 @@ import { type FormEvent, useState } from "react";
 
 import { BoxDomainFields } from "#/components/domain-picker";
 import { ErrorNote, Field, Section } from "#/components/fleet";
+import { ProfileField } from "#/components/profile-field";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import {
@@ -17,8 +18,14 @@ import {
 	planInput,
 	SLUG_RE,
 } from "#/lib/fleet";
+import { preselectProfile } from "#/lib/profiles";
 import { fleetKeys } from "#/lib/query-keys";
-import { enrollSite, getDomains, planSite } from "#/server/fleet.functions";
+import {
+	enrollSite,
+	getDomains,
+	getProfiles,
+	planSite,
+} from "#/server/fleet.functions";
 
 /**
  * Enroll a Box for a Site: allow-list its Service tag so it installs itself
@@ -29,6 +36,7 @@ export const Route = createFileRoute("/_fleet/enroll")({
 });
 
 type Form = Record<Exclude<keyof EnrollInput, "own_domain">, string>;
+/** `profile` empty: the preselected one (preselectProfile). */
 const EMPTY: Form = {
 	slug: "",
 	service_tag: "",
@@ -46,6 +54,12 @@ function EnrollPage() {
 		queryKey: fleetKeys.domains,
 		queryFn: () => getDomains(),
 	});
+	const profiles = useQuery({
+		queryKey: fleetKeys.profiles,
+		queryFn: () => getProfiles(),
+	});
+	const profileList = profiles.data?.ok ? profiles.data.profiles : [];
+	const profile = preselectProfile(profileList, form.profile || null);
 	// An empty Service tag saves the Site as planned; the tag comes later.
 	const enroll = useMutation({
 		mutationFn: async (
@@ -72,7 +86,7 @@ function EnrollPage() {
 	function submit(event: FormEvent) {
 		event.preventDefault();
 		const planned = form.service_tag.trim() === "";
-		const values = { ...form, own_domain: ownDomain };
+		const values = { ...form, profile, own_domain: ownDomain };
 		const parsed = planned
 			? planInput.safeParse(values)
 			: enrollInput.safeParse(values);
@@ -130,20 +144,12 @@ function EnrollPage() {
 							aria-invalid={Boolean(errors.service_tag)}
 						/>
 					</Field>
-					<Field
-						id="profile"
-						label="Profile"
-						hint="The kind of hardware: a file under profiles/ in the fleet repo."
+					<ProfileField
+						list={profiles.data}
+						value={profile}
+						onChange={(value) => set("profile", value)}
 						error={errors.profile}
-					>
-						<Input
-							id="profile"
-							value={form.profile}
-							placeholder="wyse-5070"
-							onChange={(e) => set("profile", e.target.value)}
-							aria-invalid={Boolean(errors.profile)}
-						/>
-					</Field>
+					/>
 					<Field
 						id="location"
 						label="Location"
@@ -186,7 +192,7 @@ function EnrollPage() {
 					<Button
 						type="submit"
 						className="self-start"
-						disabled={enroll.isPending}
+						disabled={enroll.isPending || profileList.length === 0}
 					>
 						{form.service_tag.trim() === "" ? "Save as planned" : "Enroll"}
 					</Button>

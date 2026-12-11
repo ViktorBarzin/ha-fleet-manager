@@ -19,7 +19,7 @@ import {
 import type { BootEntry } from "#/lib/stages";
 import { bootEntries, enrollmentEvents } from "./boot.server";
 import { pool } from "./db.server";
-import { bootSettings, vaultSettings } from "./env.server";
+import { bootSettings, profileSettings, vaultSettings } from "./env.server";
 import {
 	deletePlan,
 	type EnrollState,
@@ -39,6 +39,11 @@ import {
 } from "./fleet.server";
 import { requireFleetAdmin, staleSignIn } from "./guard.server";
 import { revealLogins } from "./logins.server";
+import {
+	checkProfile,
+	type ProfileSource,
+	profileSource,
+} from "./profiles.server";
 import { createVaultReader, type VaultReader } from "./vault.server";
 
 const slug = z.string().regex(SLUG_RE);
@@ -76,6 +81,16 @@ async function entryList(): Promise<
 	return result.ok
 		? { ok: true, entries: [...result.entries.values()] }
 		: result;
+}
+
+let profileCache: { key: string; source: ProfileSource } | null = null;
+/** The fleet repo's profiles, kept a few minutes (FLEET_PROFILES_*). */
+function profiles(): ProfileSource {
+	const settings = profileSettings();
+	const key = JSON.stringify(settings);
+	if (profileCache?.key !== key)
+		profileCache = { key, source: profileSource(settings) };
+	return profileCache.source;
 }
 
 function enrollRecord(
@@ -167,6 +182,14 @@ export const getDomains = createServerFn({ method: "GET" }).handler(
 	},
 );
 
+/** The profiles the fleet repo has, for the Profile dropdown; `ok: false` says why there are none. */
+export const getProfiles = createServerFn({ method: "GET" }).handler(
+	async () => {
+		await fleetAdmin();
+		return profiles().list();
+	},
+);
+
 /** Set the fleet default to an active domain: queues default-domain. */
 export const setDefaultDomain = createServerFn({ method: "POST" })
 	.validator(domainChoice)
@@ -212,6 +235,7 @@ export const enrollSite = createServerFn({ method: "POST" })
 	.validator(enrollInput)
 	.handler(async ({ data }) => {
 		const { who, source } = await caller();
+		await checkProfile(profiles(), data.profile);
 		return { id: await enqueueEnroll(pool.getDb(), who, data, source) };
 	});
 
@@ -220,13 +244,24 @@ export const planSite = createServerFn({ method: "POST" })
 	.validator(planInput)
 	.handler(async ({ data }) => {
 		const { who, source } = await caller();
+		await checkProfile(profiles(), data.profile);
 		await savePlan(pool.getDb(), who, data, source);
 		return { slug: data.slug };
 	});
 
-/** Enroll a planned Site with the Service tag that just arrived. */
+/**
+ * Enroll a planned Site with the Service tag that just arrived, and the
+ * profile picked on its page (a tab opened before profiles were picked
+ * there sends none: the plan's own is used).
+ */
 export const enrollPlanned = createServerFn({ method: "POST" })
-	.validator(z.object({ slug, service_tag: enrollInput.shape.service_tag }))
+	.validator(
+		z.object({
+			slug,
+			service_tag: enrollInput.shape.service_tag,
+			profile: enrollInput.shape.profile.optional(),
+		}),
+	)
 	.handler(async ({ data }) => {
 		const { who, source } = await caller();
 		const db = pool.getDb();
@@ -235,11 +270,12 @@ export const enrollPlanned = createServerFn({ method: "POST" })
 		const input = enrollInput.parse({
 			slug: plan.slug,
 			service_tag: data.service_tag,
-			profile: plan.profile,
+			profile: data.profile ?? plan.profile,
 			location: plan.location,
 			timezone: plan.timezone,
 			own_domain: planView(plan).ownDomain,
 		});
+		await checkProfile(profiles(), input.profile);
 		return { id: await enqueueEnroll(db, who, input, source) };
 	});
 

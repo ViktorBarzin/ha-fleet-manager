@@ -6,6 +6,7 @@ import {
 	call,
 	collectErrors,
 	seedSite,
+	shot,
 	signedInPage,
 	storedRequests,
 } from "./fixtures";
@@ -50,7 +51,7 @@ test("a Site without a Service tag is planned, then enrolled from its page", asy
 	const page = await signedInPage(browser, who, "/enroll");
 	const errors = collectErrors(page);
 	await page.getByLabel("Site").fill("site-5");
-	await page.getByLabel("Profile").fill("wyse-5070");
+	await page.getByLabel("Profile").selectOption("sim-qemu");
 	await page.getByLabel("Location").fill("Shop 5");
 	await page.getByRole("button", { name: "Save as planned" }).click();
 	await expect(page.getByTestId("plan-saved")).toBeVisible();
@@ -67,6 +68,11 @@ test("a Site without a Service tag is planned, then enrolled from its page", asy
 	await expect(page.getByTestId("stage-title")).toHaveText(
 		"Waiting for the Service tag",
 	);
+	// The plan's profile is preselected; the Enroll may pick another.
+	const profile = page.getByLabel("Profile");
+	await expect(profile).toHaveValue("sim-qemu");
+	await shot(page, "plan-profile");
+	await profile.selectOption("wyse-5070");
 	await page.getByLabel("Service tag from the label").fill("ab1");
 	await page.getByRole("button", { name: "Enroll" }).click();
 	await expect(page.getByText("5 to 20 letters and digits")).toBeVisible();
@@ -115,7 +121,6 @@ test("the Fleet shows each Site's Stage, and a Site's page times every step", as
 	const errors = collectErrors(page);
 	await page.getByLabel("Site").fill("site-2");
 	await page.getByLabel("Service tag").fill("NEW0001");
-	await page.getByLabel("Profile").fill("wyse-5070");
 	await page.getByRole("button", { name: "Enroll" }).click();
 	await expect(page.getByTestId("enroll-queued")).toBeVisible();
 
@@ -152,7 +157,6 @@ test("deleting a plan goes back to the Fleet, and the Site is gone", async ({
 	const page = await signedInPage(browser, who, "/enroll");
 	const errors = collectErrors(page);
 	await page.getByLabel("Site").fill("site-8");
-	await page.getByLabel("Profile").fill("wyse-5070");
 	await page.getByRole("button", { name: "Save as planned" }).click();
 	await page.getByRole("link", { name: "its page" }).click();
 	await page.getByRole("button", { name: "Delete this plan" }).click();

@@ -310,6 +310,27 @@ export function bootSettings(): BootSettings | null {
 	return { url: url.replace(/\/+$/, ""), readToken };
 }
 
+/** Where the hardware profiles are listed, and how long a list is kept. */
+export interface ProfileSettings {
+	/** FLEET_PROFILES_URL: Forgejo's contents listing of profiles/ in the fleet repo. */
+	url: string;
+	/** FLEET_PROFILES_CACHE_SECONDS, default 300, in milliseconds. */
+	cacheMs: number;
+}
+
+const PROFILES_URL =
+	"https://forgejo.viktorbarzin.me/api/v1/repos/ha-fleet/fleet/contents/profiles?ref=main";
+
+export function profileSettings(): ProfileSettings {
+	const seconds = Number(env("FLEET_PROFILES_CACHE_SECONDS") ?? "300");
+	if (!Number.isFinite(seconds) || seconds < 0)
+		throw new Error("FLEET_PROFILES_CACHE_SECONDS must be 0 or more");
+	return {
+		url: env("FLEET_PROFILES_URL") ?? PROFILES_URL,
+		cacheMs: seconds * 1_000,
+	};
+}
+
 /** Vault, through the pod's Kubernetes service account (Show logins). */
 export interface VaultSettings {
 	/** VAULT_ADDR */

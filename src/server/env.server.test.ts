@@ -23,6 +23,7 @@ import {
 	cloudSettings,
 	connectionBudget,
 	isCloud,
+	profileSettings,
 	realtimeEnabled,
 	serverErrorDsn,
 	serviceInfo,
@@ -405,5 +406,27 @@ describe("workerSettings", () => {
 			authPath: "kubernetes",
 			tokenFile: "/var/run/secrets/kubernetes.io/serviceaccount/token",
 		});
+	});
+});
+
+describe("profileSettings", () => {
+	test("the fleet repo's profiles/ on main, kept 5 minutes", () => {
+		delete process.env.FLEET_PROFILES_URL;
+		delete process.env.FLEET_PROFILES_CACHE_SECONDS;
+		expect(profileSettings()).toEqual({
+			url: "https://forgejo.viktorbarzin.me/api/v1/repos/ha-fleet/fleet/contents/profiles?ref=main",
+			cacheMs: 300_000,
+		});
+	});
+
+	test("FLEET_PROFILES_URL and FLEET_PROFILES_CACHE_SECONDS override them", () => {
+		process.env.FLEET_PROFILES_URL = "http://127.0.0.1:9/profiles";
+		process.env.FLEET_PROFILES_CACHE_SECONDS = "0";
+		expect(profileSettings()).toEqual({
+			url: "http://127.0.0.1:9/profiles",
+			cacheMs: 0,
+		});
+		process.env.FLEET_PROFILES_CACHE_SECONDS = "soon";
+		expect(() => profileSettings()).toThrow("FLEET_PROFILES_CACHE_SECONDS");
 	});
 });

@@ -32,18 +32,21 @@ test("Enroll checks each field like the CLI, then queues one Request", async ({
 	// Before the worker reads the domain list, the Box follows the default.
 	await expect(page.getByTestId("not-loaded")).toBeVisible();
 	await expect(page.getByLabel("Domain", { exact: true })).toHaveValue("");
+	// Profile offers only the fleet repo's profiles, on the real hardware first.
+	const profile = page.getByLabel("Profile");
+	await expect(profile.locator("option")).toHaveText(["sim-qemu", "wyse-5070"]);
+	await expect(profile).toHaveValue("wyse-5070");
+	await shot(page, "enroll-profile");
 	await page.getByLabel("Site").fill("Client Name");
 	await page.getByLabel("Service tag").fill("ab1");
-	await page.getByLabel("Profile").fill("../x");
 	await page.getByRole("button", { name: "Enroll" }).click();
 	await expect(page.getByTestId("slug-error")).toBeVisible();
 	await expect(page.getByTestId("service_tag-error")).toBeVisible();
-	await expect(page.getByTestId("profile-error")).toBeVisible();
+	await expect(page.getByTestId("profile-error")).toHaveCount(0);
 	expect(await storedRequests()).toEqual([]);
 
 	await page.getByLabel("Site").fill("site-7");
 	await page.getByLabel("Service tag").fill("abc1234");
-	await page.getByLabel("Profile").fill("wyse-5070");
 	await page.getByLabel("Location").fill("Street 1, flat 2");
 	await page.getByRole("button", { name: "Enroll" }).click();
 	await expect(page.getByTestId("enroll-queued")).toBeVisible();
@@ -61,6 +64,53 @@ test("Enroll checks each field like the CLI, then queues one Request", async ({
 			state: "queued",
 		},
 	]);
+	expect(errors).toEqual([]);
+});
+
+test("Enroll picks another profile, and the server refuses one the fleet repo no longer has", async ({
+	browser,
+}) => {
+	await call("/profiles", { names: ["wyse-5070.yml", "nuc-12.yml"] });
+	const page = await signedInPage(browser, who, "/enroll");
+	const errors = collectErrors(page);
+	const profile = page.getByLabel("Profile");
+	await expect(profile.locator("option")).toHaveText(["nuc-12", "wyse-5070"]);
+	await profile.selectOption("nuc-12");
+	await page.getByLabel("Site").fill("site-3");
+	await page.getByLabel("Service tag").fill("abc1234");
+	// The file goes from the fleet repo after the page loaded.
+	await call("/profiles", { names: ["wyse-5070.yml"] });
+	await page.getByRole("button", { name: "Enroll" }).click();
+	await expect(page.getByRole("alert")).toHaveText(
+		'Profile "nuc-12" is not in the fleet repo. Pick one of: wyse-5070.',
+	);
+	expect(await storedRequests()).toEqual([]);
+	expect(await call("/plans")).toEqual({ plans: [] });
+	// A Site with no Service tag is checked the same way.
+	await page.getByLabel("Service tag").fill("");
+	await page.getByRole("button", { name: "Save as planned" }).click();
+	await expect(page.getByRole("alert")).toHaveText(
+		'Profile "nuc-12" is not in the fleet repo. Pick one of: wyse-5070.',
+	);
+	expect(await call("/plans")).toEqual({ plans: [] });
+	expect(errors).toEqual([]);
+});
+
+test("Enroll shows the form with an error when the profile list cannot be loaded", async ({
+	browser,
+}) => {
+	await call("/profiles", { status: 503 });
+	const page = await signedInPage(browser, who, "/enroll");
+	const errors = collectErrors(page);
+	await expect(page.getByTestId("profile-error")).toHaveText(
+		"The profile list could not be loaded: Forgejo answered HTTP 503.",
+	);
+	await expect(page.getByLabel("Profile")).toBeDisabled();
+	await expect(page.getByLabel("Site")).toBeEditable();
+	await expect(
+		page.getByRole("button", { name: "Save as planned" }),
+	).toBeDisabled();
+	await shot(page, "enroll-profile-not-loaded");
 	expect(errors).toEqual([]);
 });
 
@@ -142,7 +192,6 @@ test("Enroll starts on the fleet default and can give the Box its own domain and
 		"The Box will be reached at ha-site-7.a.example",
 	);
 	await page.getByLabel("Service tag").fill("abc1234");
-	await page.getByLabel("Profile").fill("wyse-5070");
 	await shot(page, "enroll-domain");
 	await page.getByRole("button", { name: "Enroll" }).click();
 	await expect(page.getByTestId("enroll-queued")).toBeVisible();
@@ -167,7 +216,6 @@ test("Enroll starts on the fleet default and can give the Box its own domain and
 
 	// A planned Site keeps its own domain for the Enroll its page makes later.
 	await page.getByLabel("Site").fill("site-8");
-	await page.getByLabel("Profile").fill("wyse-5070");
 	await select.selectOption("example.com");
 	await page.getByRole("button", { name: "Save as planned" }).click();
 	await expect(page.getByTestId("plan-saved")).toBeVisible();

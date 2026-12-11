@@ -85,6 +85,35 @@ const boot = Bun.serve({
 	},
 });
 
+// A fake Forgejo for the Profile dropdown: the contents listing of the fleet
+// repo's profiles/, or the HTTP status a spec sets through /profiles.
+const PROFILES = ["sim-qemu.yml", "wyse-5070.yml", "README.md"];
+let profilesState: { names: string[]; status: number } = {
+	names: PROFILES,
+	status: 200,
+};
+const forgejo = Bun.serve({
+	hostname: "127.0.0.1",
+	port: 0,
+	fetch(request) {
+		const { pathname, searchParams } = new URL(request.url);
+		if (
+			pathname !== "/api/v1/repos/ha-fleet/fleet/contents/profiles" ||
+			searchParams.get("ref") !== "main"
+		)
+			return new Response("{}", { status: 404 });
+		if (profilesState.status !== 200)
+			return Response.json({}, { status: profilesState.status });
+		return Response.json(
+			profilesState.names.map((name) => ({
+				name,
+				path: `profiles/${name}`,
+				type: "file",
+			})),
+		);
+	},
+});
+
 // This stack runs the Authentik mode: no Cloud variables from the shell.
 const inherited: Record<string, string | undefined> = { ...process.env };
 for (const key of Object.keys(inherited))
@@ -112,6 +141,9 @@ const server = Bun.spawn(
 			VAULT_K8S_TOKEN_FILE: saTokenFile,
 			FLEET_BOOT_URL: `http://127.0.0.1:${boot.port}`,
 			FLEET_READ_TOKEN: "e2e-read-token",
+			FLEET_PROFILES_URL: `http://127.0.0.1:${forgejo.port}/api/v1/repos/ha-fleet/fleet/contents/profiles?ref=main`,
+			// Read the list on every call, so a spec's change shows at once.
+			FLEET_PROFILES_CACHE_SECONDS: "0",
 		},
 		stdout: "inherit",
 		stderr: "inherit",
@@ -199,6 +231,14 @@ const control = Bun.serve({
 			bootState = body as typeof bootState;
 			return Response.json({ ok: true });
 		}
+		if (pathname === "/profiles") {
+			// The profiles/ files Forgejo lists, or the status it answers.
+			profilesState = {
+				names: (body.names as string[] | undefined) ?? PROFILES,
+				status: Number(body.status ?? 200),
+			};
+			return Response.json({ ok: true });
+		}
 		if (pathname === "/plans") {
 			const rows =
 				await database.client`select slug, service_tag, domain, host_prefix from planned_sites order by slug`;
@@ -206,6 +246,7 @@ const control = Bun.serve({
 		}
 		if (pathname === "/reset") {
 			bootState = { entries: [], events: {} };
+			profilesState = { names: PROFILES, status: 200 };
 			await database.client`delete from planned_sites`;
 			await database.client`delete from requests`;
 			await database.client`delete from site_status`;
@@ -240,6 +281,7 @@ async function stop() {
 	await control.stop(true);
 	vault.stop(true);
 	boot.stop(true);
+	forgejo.stop(true);
 	await mock.stop();
 	await database.drop();
 	process.exit(0);
