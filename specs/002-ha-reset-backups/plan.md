@@ -6,7 +6,11 @@
 
 ## Summary
 
-Every Box sends a nightly encrypted Home Assistant backup to one WebDAV store on our Garage, 10 GiB for all Sites, each Site in its own folder. A Reset, from the fleet manager or a button in Home Assistant, backs up first, then deletes the Home Assistant VM disk. The playbook's existing rule then makes a new disk and provisions it from the golden backup, with the Site's own logins. A nightly timer exports the config to the Site repo for history. Decisions and sources: [research.md](research.md).
+Every Box sends a nightly encrypted Home Assistant backup to one WebDAV store on our Garage. The store holds 10 GiB for all Sites, and each Site has its own login, derived from one secret, that reaches only its folder.
+
+A Reset, from the fleet manager or a button in Home Assistant, holds the Run lock, backs up to the store, then deletes the Home Assistant VM disk. The playbook makes a new disk and provisions it. Provisioning onboards the Site admin first, then restores the golden backup saved from the devvm, renames its owner and revokes its tokens.
+
+A nightly timer exports the config to the Site repo for history. Decisions, sources and the challengers' findings are in [research.md](research.md).
 
 ## Technical Context
 
@@ -14,7 +18,7 @@ Every Box sends a nightly encrypted Home Assistant backup to one WebDAV store on
 
 **Primary Dependencies**: Home Assistant 2026.12.2 websocket and onboarding backup API, its `webdav` backup integration, rclone `serve webdav`, Garage v2.5 app buckets, libvirt
 
-**Storage**: Garage bucket `ha-fleet-backups` (10 GiB quota); fleet manager Postgres tables `golden_uploads` and `backup_status`; Vault paths in [data-model.md](data-model.md)
+**Storage**: Garage bucket `ha-fleet-backups` (10 GiB quota); fleet manager Postgres table `backup_status`, written by the worker; Vault paths in [data-model.md](data-model.md)
 
 **Testing**: `python3 -m unittest discover tests` (ha-fleet/fleet); `go test ./cli/...` (infra); `bun run test` and `bun run test:e2e` (this repo); the end-to-end run on the simulated Box in [quickstart.md](quickstart.md)
 
@@ -28,7 +32,7 @@ Every Box sends a nightly encrypted Home Assistant backup to one WebDAV store on
 - No Run contacts a provisioned Home Assistant.
 - Secrets travel only on stdin or in the 0600 bundle.
 - Boxes reach only our public endpoints.
-- CI cannot write the fleet's Vault paths.
+- CI cannot write `secret/ha-fleet/*`, so the store's secrets go to `secret/ha-fleet-backups`.
 - The infra main checkout holds another session's staged change, so infra work happens in a separate clone.
 
 **Scale/Scope**: 1 real Box today and a few per year; 7 nightly backups per Site; 10 GiB in total
@@ -39,8 +43,8 @@ Every Box sends a nightly encrypted Home Assistant backup to one WebDAV store on
 
 | principle | check | result |
 |---|---|---|
-| The web app changes the fleet only through Requests | A Reset and a golden save are Requests (`reset`, `golden`). The web app writes the new table `golden_uploads`, the uploaded file and its secrets until the worker saves them. | Pass, with an amendment: add `golden_uploads` to the list of tables the web app writes |
-| A Request is parsed twice and runs with no shell | Both kinds get patterns in `src/lib/fleet.ts` and in infra `cli/fleet.go`. The golden key and owner password go on stdin, never into argv or `args`. | Pass |
+| The web app changes the fleet only through Requests | A Reset is Request `reset`. The golden backup is saved with the CLI on the devvm, not through the web app. The web app writes no new table; the worker writes `backup_status`. | Pass |
+| A Request is parsed twice and runs with no shell | `reset` gets a pattern in `src/lib/fleet.ts` and in infra `cli/fleet.go`. The Reset's secrets go on stdin to fleet-ops. The golden key and login go to the CLI on the terminal or stdin, never into argv. | Pass |
 | Only Fleet admins get in | `/base`, the Reset action and the new reveal start with `requireFleetAdmin`. The Box-facing endpoints live on the Box and in the store, not in this app. | Pass |
 | Fleet words | Site, Box, Request, Run, Fleet admin, Installer login. New words: golden backup, Reset, Site backup, backup store; add them to `GLOSSARY.md`. | Pass |
 | No client facts in the repo | Tests use `sim1` and example values. Client config exists only in the private Site repo and in the store. | Pass |
@@ -70,28 +74,28 @@ ha-fleet/fleet (signed Release on main)
 ├── tools/fleet-reset                  # new: lock, pre-Reset backup, wipe, start fleet-pull
 ├── tools/fleet-reset-listen           # new: 192.168.100.1:8124, token check
 ├── tools/fleet-config-export          # new: nightly read-only export to the Site repo
-├── tools/fleet-ops                    # new verb: reset (stdin JSON)
+├── tools/fleet-ops, tools/fleet-ops-ssh  # new verb: reset (stdin JSON); sudoers in roles/base
+├── install/box/fleet-pull             # --locked; both install template copies (with fleet-boot)
 ├── roles/ha_reset/                    # new: units for fleet-reset, the listener, the export timer
 ├── tests/test_ha_bootstrap.py, test_fleet_reset.py, test_fleet_reset_listen.py, test_fleet_config_export.py, test_fleet_ops.py
 └── GLOSSARY.md, README.md
 
 infra (separate clone, master)
-├── cli/fleet.go                       # bundle fields, reset and golden patterns
+├── cli/fleet.go                       # bundle fields, reset pattern
 ├── cli/fleet_reset.go, fleet_golden.go (+ _test.go)
 ├── stacks/garage/main.tf              # app bucket ha-fleet-backups, quota_gib = 10
-├── stacks/ha-fleet-backups/           # new: rclone webdav Deployment, Service, Ingress DNS-only, logins to Vault
-├── stacks/ha-fleet/                   # backup_key, reset_token per Site
-├── stacks/vault/ha_fleet.tf           # worker reads secret/garage-apps/ha-fleet-backups; web reads _backup_store
+├── stacks/ha-fleet-backups/           # new: rclone webdav (3 paths, fleet-auth), Ingress DNS-only, secret/ha-fleet-backups
+├── stacks/ha-fleet/                   # backup_key, reset_token, store login per Site
+├── stacks/vault/ha_fleet.tf           # ha-fleet-ops reads secret/ha-fleet-backups; CI role writes it
 ├── stacks/ha-fleet-manager/           # PrometheusRules; worker.tf image tag
 └── docs/architecture/ha-fleet.md      # Backups, Reset, Golden base sections
 
 ha-fleet-manager (this repo, master)
-├── src/lib/fleet.ts                   # kinds reset, golden
-├── src/server/db/schema.server.ts     # golden_uploads, backup_status (+ drizzle migration)
-├── src/server/golden.server.ts, src/server/golden.functions.ts
-├── src/routes/base.tsx                # golden backup page
+├── src/lib/fleet.ts                   # kind reset
+├── src/server/db/schema.server.ts     # backup_status (+ drizzle migration)
+├── src/routes/base.tsx                # current golden backup, read only
 ├── src/routes/sites/$slug.tsx         # Reset dialog, Reset states, backup settings in the reveal
-├── src/worker/                        # run reset and golden; store size and newest backup per Site
+├── src/worker/                        # run reset; store poll: sizes, newest per Site, pruning, golden
 ├── src/server/metrics.server.ts       # the three gauges
 └── tests and e2e for each requirement ID
 ```
@@ -104,14 +108,14 @@ Each step ends in a state that can be checked.
 
 | # | step | proves |
 |---|---|---|
-| 1 | Garage bucket + `stacks/ha-fleet-backups` + Vault paths; `curl` PUT/GET with both logins, and the golden login is refused on write | R1, R2 |
-| 2 | CLI bundle fields and `stacks/ha-fleet` secrets; `homelab fleet add sim1` bundle has them | R11 |
+| 1 | Garage bucket + `stacks/ha-fleet-backups` + Vault path; with `curl`: a Site login writes only its folder and reads `golden/`, another Site's folder and `golden/` writes are refused, a revoked login is refused | R1, R2 |
+| 2 | `stacks/ha-fleet` per-Site secrets and CLI bundle fields; `homelab fleet add sim1` bundle has them | R11 |
 | 3 | `ha-bootstrap`: backup settings and Reset button, without golden; install `sim1`, check quickstart 2 and 4.2 | `backup.*`, `reset.ha-button` |
-| 4 | `fleet-reset`, listener, `fleet-ops reset`, CLI `fleet reset`; quickstart 3 and 4 | `reset.*` |
-| 5 | Golden: CLI `golden save`, `ha-bootstrap` restore and owner rename; quickstart 1 | `golden.*` |
+| 4 | `fleet-reset`, `fleet-pull --locked`, listener, `fleet-ops reset`, CLI `fleet reset`; quickstart 3 and 4 | `reset.*` |
+| 5 | Golden: CLI `golden save`, `ha-bootstrap` restore, owner rename and token revoke; quickstart 1 | `golden.*` |
 | 6 | Config export timer; quickstart 5 | `config.*` |
-| 7 | Fleet manager: kinds, `/base`, Reset dialog, reveal, worker store poll, metrics; worker image and tag bump; PrometheusRules; quickstart 6 | UI, alerts |
-| 8 | Docs: infra doc sections, fleet README and glossary, this repo's README and constitution amendment | |
+| 7 | Fleet manager: kind `reset`, `/base`, Reset dialog, reveal, worker store poll and pruning, metrics; worker image and tag bump; PrometheusRules; quickstart 6 | UI, alerts |
+| 8 | Docs: infra doc sections, fleet README and glossary, this repo's README | |
 
 ha1 is not reset by this plan. A Fleet admin sets its backups up by hand from the revealed settings, or Resets it when Viktor says so (spec Assumptions).
 
@@ -119,5 +123,4 @@ ha1 is not reset by this plan. A Fleet admin sets its backups up by hand from th
 
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|-------------------------------------|
-| The web app writes a fifth table, `golden_uploads`, which holds a key and a password until the worker runs | The upload comes from a browser, and the file is too large for a Request's `args`. Secrets may not go into `args`. | Uploading straight from the browser to the store would give the web app store credentials and skip the Request. |
-| Two rclone processes in one pod | Boxes must read the golden backup and must not write it, and one rclone process serves one tree. | A per-Site bucket was declined by Viktor. The golden backup served by fleet-boot would add a second file path and a second Box login. |
+| Three rclone processes in one pod, with a login check | Each Site must reach only its own folder, Boxes must read the golden backup and not write it, and one rclone process serves one tree. | A shared login lets one Box delete every Site's backups. A bucket per Site needs a step for every Site, and Viktor chose the derived login on 2026-12-12. |

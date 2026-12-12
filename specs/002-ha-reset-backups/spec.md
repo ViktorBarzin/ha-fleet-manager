@@ -50,20 +50,20 @@ A Fleet admin opens a Site's page and presses Reset, because Home Assistant is b
 
 ### User Story 3 - Golden base (Priority: P2)
 
-A Fleet admin sets up one Home Assistant by hand in its UI the way every new client should get it: dashboards, integrations, defaults. They save it as a backup and upload it in the fleet manager as the golden backup. Every Box provisioned afterwards, new or Reset, starts from that golden backup, then gets its own Site's logins and settings.
+A Fleet admin sets up one Home Assistant by hand in its UI the way every new client should get it: dashboards, integrations, defaults. They save it as a backup and save that on the devvm as the golden backup. Every Box provisioned afterwards, new or Reset, starts from that golden backup, then gets its own Site's logins and settings.
 
 **Why this priority**: Without a golden backup, a Reset goes back to a bare Home Assistant, which is still useful. The golden backup makes "go back to the original version" mean the setup we ship.
 
-**Independent Test**: Upload a golden backup that has one dashboard, Reset a test Box, and see that dashboard on the Box with the Site's own logins.
+**Independent Test**: Save a golden backup that has one dashboard, Reset a test Box, and see that dashboard on the Box with the Site's own logins.
 
 **Acceptance Scenarios**:
 
-1. **Given** the fleet manager's base page, **When** a Fleet admin uploads a backup file and its key, **Then** it becomes the current golden backup and the page shows when it was made and by whom it was uploaded.
+1. **Given** a backup file, its key and its owner login, **When** a Fleet admin saves it on the devvm, **Then** it becomes the current golden backup, and the fleet manager's base page shows when it was made and who saved it.
 2. **Given** a current golden backup, **When** a Box is provisioned, **Then** its Home Assistant starts from the golden backup.
-3. **Given** a Box provisioned from the golden backup, **When** anyone tries to sign in with a login that existed only in the golden Home Assistant, **Then** the sign-in fails.
+3. **Given** a Box provisioned from the golden backup, **When** anyone tries to sign in with a login, a session or a token that existed in the golden Home Assistant, **Then** it fails.
 4. **Given** no golden backup saved, **When** a Box is provisioned, **Then** it is provisioned as today, from a fresh Home Assistant.
-5. **Given** a new golden backup, **When** it is uploaded, **Then** Boxes already provisioned do not change.
-6. **Given** a golden backup that a Box's Home Assistant cannot restore, **When** the Box is provisioned, **Then** provisioning fails with the reason, and the Box page shows it.
+5. **Given** a new golden backup, **When** it is saved, **Then** Boxes already provisioned do not change.
+6. **Given** a golden backup that a Box's Home Assistant cannot restore, **When** the Box is provisioned, **Then** the Box is provisioned from a fresh Home Assistant instead, and the Box page shows why the golden backup was not used.
 
 ---
 
@@ -78,7 +78,7 @@ A client's Home Assistant admin who has made a mess presses Reset in Home Assist
 **Acceptance Scenarios**:
 
 1. **Given** a provisioned Box, **When** a Home Assistant admin opens Home Assistant, **Then** a Reset button is there.
-2. **Given** the Installer login or another non-admin user, **When** they open Home Assistant, **Then** no Reset button is shown to them.
+2. **Given** the Installer login or another non-admin user, **When** they open Home Assistant, **Then** no Reset button is shown to them. Home Assistant has no per-user permission on actions, so such a user can still start a Reset through its API; Viktor accepted this.
 3. **Given** a Home Assistant admin presses Reset, **When** they confirm, **Then** the Box does the same Reset as User Story 2.
 4. **Given** a request to the Box's reset service without the Site's reset token, **When** it arrives, **Then** the Box refuses it and wipes nothing.
 
@@ -107,6 +107,7 @@ Every night the Box copies Home Assistant's configuration into the Site's privat
 - The store is full: the nightly backup fails, Home Assistant reports it on its own Backups page, and the store alert has already fired at 80%.
 - A Reset is asked for during the nightly backup: the pre-Reset backup waits for it or fails, and the Reset goes ahead.
 - The golden backup was made on a newer Home Assistant than a Box downloads: User Story 3, scenario 6.
+- A Reset or a new golden backup changes Home Assistant's instance, and Home Assistant's own retention counts only backups of the current instance: the fleet deletes the older ones by the same rules (`backup.keeps-seven`).
 - Someone restores a backup made before a Reset: Home Assistant comes back with that backup's settings and logins, which are the Site's own.
 - A Box provisioned before this feature, such as ha1, is never provisioned again while its mark exists, so nobody sets its backups up automatically. A Fleet admin sets them up by hand in its Home Assistant from the values the fleet manager shows, or Resets the Box.
 - A person removes the Reset button or the backup location from their Home Assistant: it stays removed. The fleet manager Reset still works, and the stale-backup alert fires.
@@ -116,41 +117,46 @@ Every night the Box copies Home Assistant's configuration into the Site's privat
 ### Functional Requirements
 
 - **backup.nightly-full**: A provisioned Box's Home Assistant MUST make a full backup every night and send it to the fleet backup store.
-- **backup.keeps-seven**: The store MUST keep the 7 newest nightly backups of each Site and delete older nightly backups of that Site. Backups a person makes by hand are not deleted by this rule.
+- **backup.keeps-seven**: The store MUST keep the 7 newest nightly backups of each Site and delete older nightly backups of that Site, whichever Home Assistant instance made them. Backups a person makes by hand are not deleted by this rule.
+- **backup.pre-reset-30d**: The store MUST keep a pre-Reset backup for 30 days, then delete it.
 - **backup.encrypted-per-site**: Every backup in the store MUST be encrypted with its Site's own key, kept in Vault.
 - **backup.own-folder**: Each Site's backups MUST live in its own place in the store, and Home Assistant's Backups page on a Box MUST list only that Site's backups.
+- **backup.own-login**: Each Site MUST reach the store with its own login, which reaches only that Site's backups. Adding a Site MUST need no step in the store, and replacing one Site's login MUST leave the others working.
 - **backup.restore-in-ha**: A person MUST be able to restore any of their Site's backups in the store from Home Assistant's own Backups page.
 - **backup.quota**: The store MUST hold at most 10 GiB for all Sites together; a write past that MUST fail.
 - **backup.alert-near-quota**: An alert MUST fire when the store passes 80% of its quota.
-- **backup.alert-stale**: An alert MUST fire when a provisioned Site's newest backup in the store is more than 36 hours old.
+- **backup.alert-stale**: An alert MUST fire when a provisioned Site's newest backup in the store is more than 36 hours old, or when it has none 36 hours after it was provisioned.
 - **backup.set-at-provisioning**: Provisioning MUST set the Site's backup location, nightly schedule, retention of 7 and key in Home Assistant.
-- **backup.settings-shown**: The fleet manager MUST show a Fleet admin a Site's backup settings, store address, login and key, behind the same reveal as the Site's logins.
+- **backup.settings-shown**: The fleet manager MUST show a Fleet admin a Site's backup settings, store address, the Site's store login and key, behind the same reveal as the Site's logins.
 - **reset.fleet-manager**: A Fleet admin MUST be able to queue a Reset of a Box from its Site page after typing the Site's slug.
 - **reset.no-ha-needed**: A Reset MUST complete when Home Assistant does not answer.
-- **reset.backup-first**: Before it wipes, a Reset MUST try to make a full backup to the store and wait at most 15 minutes for it. If no backup is made, the Reset MUST go ahead and record why.
+- **reset.backup-first**: Before it wipes, a Reset MUST try to make a full backup to the store, encrypted with the Site's key, and wait at most 15 minutes for it. It counts as made only when the store holds it. If no backup is made, the Reset MUST go ahead and record why.
 - **reset.wipes-all**: A Reset MUST delete all of Home Assistant on the Box: its configuration, history, add-ons and the backups kept on the Box. Backups in the store stay.
 - **reset.reprovisions**: After the wipe, the Box MUST provision Home Assistant again from the current golden backup, or from a fresh Home Assistant when none is saved, with the Site's existing logins.
 - **reset.one-at-a-time**: A Box MUST run at most one Reset at a time and refuse another while one runs.
 - **reset.reports**: The fleet manager MUST show a Reset's steps as they happen: pre-Reset backup made or not and why, wiped, provisioned, failed and why.
 - **reset.ha-button**: Provisioning MUST add a Reset button to Home Assistant that only Home Assistant admins see, and that asks for confirmation before it resets.
+- **reset.no-overlap**: A Reset MUST NOT run alongside a Run, and nothing MUST start the old Home Assistant again while a Reset wipes it.
 - **reset.ha-token**: The Box MUST reset from inside Home Assistant only on a request that carries the Site's reset token, and MUST accept such requests only from the Home Assistant VM.
-- **golden.upload**: A Fleet admin MUST be able to upload a golden backup and its key in the fleet manager; the newest upload is the current golden backup.
+- **golden.save**: A Fleet admin MUST be able to save a golden backup with its key and its owner login from the devvm; the newest saved is the current golden backup. The key and the login MUST NOT appear in a command line.
+- **golden.shown**: The fleet manager MUST show the current golden backup: when it was made, when it was saved and by whom.
 - **golden.private**: Only the fleet's Boxes and Fleet admins MUST be able to read the golden backup.
 - **golden.base-of-provisioning**: Provisioning MUST start Home Assistant from the current golden backup when one is saved.
 - **golden.site-values-on-top**: After restoring the golden backup, provisioning MUST set the Site's own admin and Installer logins, country, reverse proxy and ban settings, backup settings and reset token.
-- **golden.no-shared-logins**: No login that exists in the golden Home Assistant MUST keep working on a provisioned Box.
+- **golden.no-shared-logins**: No login, session or token that exists in the golden Home Assistant MUST keep working on a provisioned Box.
+- **golden.never-open**: While provisioning restores the golden backup, the Box's Home Assistant MUST NOT be open to onboarding by anyone, and a failed restore MUST leave it provisioned from a fresh Home Assistant.
 - **golden.existing-unchanged**: Uploading a golden backup MUST NOT change Boxes already provisioned.
 - **config.nightly-export**: A provisioned Box MUST export Home Assistant's configuration to the Site's private repo every night, as one commit when something changed and none otherwise.
-- **config.leaves-out**: The export MUST leave out the database, logs, backups and Home Assistant's login tokens and login store.
+- **config.leaves-out**: The export MUST leave out the database, logs, backups, Home Assistant's login tokens and login store, 2FA secrets and the Site's backup key.
 - **config.read-only**: The export MUST only read Home Assistant and MUST work while the Box is marked provisioned.
 - **config.failure-shown**: A failed export MUST show in the Box's history with its reason.
 - **provision.no-touch-after**: While a Box is marked provisioned, no Run MUST contact Home Assistant; a Reset and the nightly export are the only actions that reach it.
 
 ### Key Entities
 
-- **Golden backup**: one Home Assistant backup file and its key, uploaded by a Fleet admin; the current one is the base of every provisioning. Keeps when it was made and who uploaded it.
+- **Golden backup**: one Home Assistant backup file, its key and its owner login, saved by a Fleet admin; the current one is the base of every provisioning. Keeps when it was made, when it was saved and by whom.
 - **Site backup**: a full, encrypted Home Assistant backup of one Site in the backup store; nightly or pre-Reset.
-- **Backup store**: the fleet's one store on our server for every Site's backups; 10 GiB for all Sites together.
+- **Backup store**: the fleet's one store on our server for every Site's backups; 10 GiB for all Sites together; one login per Site.
 - **Reset**: a Request to wipe a Box's Home Assistant and provision it again; asked from the fleet manager or from inside Home Assistant; has steps and a result.
 - **Config export**: the nightly copy of a Site's Home Assistant configuration in the Site's private repo.
 - **Reset token**: a per-Site secret that lets the Site's Home Assistant ask its Box for a Reset.
@@ -168,7 +174,9 @@ Every night the Box copies Home Assistant's configuration into the Site's privat
 ## Assumptions
 
 - The thresholds are defaults chosen here: alert at 80% of the store, stale after 36 hours, wait 15 minutes for a pre-Reset backup.
-- All Boxes share one login to the store; Viktor accepted that a Box could reach other Sites' backups. Each Site's backups are encrypted with its own key, so another Site cannot read them.
+- Each Site's store login is derived from one fleet secret and the Site, so the store keeps nothing per Site (Viktor, 2026-12-12). A quota per Site, when needed, means one store per Site.
+- Any Home Assistant user can start a Reset through Home Assistant's API, because Home Assistant has no per-user permission on actions; Viktor accepted this. The fleet manager Reset needs a Fleet admin.
+- The golden Home Assistant's owner has no 2FA, and the golden backup holds no logins to a person's own accounts, since every Box gets them.
 - Integration credentials that a client typed into Home Assistant land in the Site's private repo with the config export; Viktor accepted this.
 - The config export is for history and diffs. No restore from git is built; restores go through Site backups.
 - Boxes provisioned before this feature keep their mark, so a Fleet admin sets their backups up by hand or Resets them, following the rule that nothing touches a provisioned Home Assistant.
