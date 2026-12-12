@@ -18,6 +18,7 @@ import {
 import { app } from "#/app.config";
 import {
 	authConfig,
+	backupStoreUrl,
 	bucketSettings,
 	cloudAuthConfig,
 	cloudSettings,
@@ -406,6 +407,62 @@ describe("workerSettings", () => {
 			authPath: "kubernetes",
 			tokenFile: "/var/run/secrets/kubernetes.io/serviceaccount/token",
 		});
+	});
+});
+
+describe("the backup store", () => {
+	const names = {
+		HA_FLEET_BACKUPS_URL: undefined,
+		HA_FLEET_BACKUPS_ADMIN_PASSWORD: undefined,
+		HA_FLEET_BACKUPS_ADMIN_PASSWORD_FILE: undefined,
+		HA_FLEET_BACKUPS_QUOTA_BYTES: undefined,
+	};
+
+	test("backup.settings-shown: the web app's store URL defaults to the fleet store, without a trailing slash", () => {
+		setEnv(names);
+		expect(backupStoreUrl()).toBe("https://ha-fleet-backups.viktorbarzin.me");
+		setEnv({ HA_FLEET_BACKUPS_URL: "https://store.example.com/" });
+		expect(backupStoreUrl()).toBe("https://store.example.com");
+	});
+
+	test("the worker's store read is off without the admin password", () => {
+		setEnv(names);
+		expect(workerSettings().store).toBeNull();
+	});
+
+	test("the worker reads the store with the admin password, from env or a file, and a 10 GiB quota by default", async () => {
+		setEnv({ ...names, HA_FLEET_BACKUPS_ADMIN_PASSWORD: "pw-example" });
+		expect(workerSettings().store).toEqual({
+			url: "https://ha-fleet-backups.viktorbarzin.me",
+			adminPassword: "pw-example",
+			quotaBytes: 10_737_418_240,
+		});
+		const dir = await mkdtemp(join(tmpdir(), "store-env-"));
+		try {
+			await writeFile(join(dir, "pw"), "pw-from-file\n");
+			setEnv({
+				...names,
+				HA_FLEET_BACKUPS_URL: "https://store.example.com",
+				HA_FLEET_BACKUPS_ADMIN_PASSWORD_FILE: join(dir, "pw"),
+				HA_FLEET_BACKUPS_QUOTA_BYTES: "1048576",
+			});
+			expect(workerSettings().store).toEqual({
+				url: "https://store.example.com",
+				adminPassword: "pw-from-file",
+				quotaBytes: 1_048_576,
+			});
+		} finally {
+			await rm(dir, { recursive: true });
+		}
+	});
+
+	test("a quota that is not a positive whole number is a configuration error", () => {
+		setEnv({
+			...names,
+			HA_FLEET_BACKUPS_ADMIN_PASSWORD: "pw-example",
+			HA_FLEET_BACKUPS_QUOTA_BYTES: "ten",
+		});
+		expect(() => workerSettings()).toThrow("HA_FLEET_BACKUPS_QUOTA_BYTES");
 	});
 });
 

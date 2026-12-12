@@ -44,7 +44,7 @@ A Fleet admin opens a Site's page and presses Reset, because Home Assistant is b
 3. **Given** a queued Reset and a Home Assistant that cannot make a backup, **When** the Box runs it, **Then** the Reset goes ahead, and the fleet manager says no pre-Reset backup was made and why.
 4. **Given** a Reset in progress, **When** it finishes, **Then** Home Assistant is at the base state with the Site's own admin and Installer logins, and its nightly backups are set up again.
 5. **Given** a Reset in progress, **When** a second Reset is asked for the same Box, **Then** the second one is refused and the page says a Reset is already running.
-6. **Given** a Box that is offline, **When** a Fleet admin presses Reset, **Then** the Request waits and runs when the Box comes back, as a Run Request does.
+6. **Given** a Box that is offline, **When** a Fleet admin presses Reset, **Then** the Request stays queued and runs when the Box is online again, and a Fleet admin can cancel it while it waits.
 
 ---
 
@@ -116,7 +116,7 @@ Every night the Box copies Home Assistant's configuration into the Site's privat
 
 ### Functional Requirements
 
-- **backup.nightly-full**: A provisioned Box's Home Assistant MUST make a full backup every night and send it to the fleet backup store.
+- **backup.nightly-full**: A provisioned Box's Home Assistant MUST make a full backup every night and send it to the fleet backup store. Full means the config, the database, every add-on and the share, ssl and local add-on folders; media is left out for size.
 - **backup.keeps-seven**: The store MUST keep the 7 newest nightly backups of each Site and delete older nightly backups of that Site, whichever Home Assistant instance made them. Backups a person makes by hand are not deleted by this rule.
 - **backup.pre-reset-30d**: The store MUST keep a pre-Reset backup for 30 days, then delete it.
 - **backup.encrypted-per-site**: Every backup in the store MUST be encrypted with its Site's own key, kept in Vault.
@@ -147,9 +147,10 @@ Every night the Box copies Home Assistant's configuration into the Site's privat
 - **golden.never-open**: While provisioning restores the golden backup, the Box's Home Assistant MUST NOT be open to onboarding by anyone, and a failed restore MUST leave it provisioned from a fresh Home Assistant.
 - **golden.existing-unchanged**: Uploading a golden backup MUST NOT change Boxes already provisioned.
 - **config.nightly-export**: A provisioned Box MUST export Home Assistant's configuration to the Site's private repo every night, as one commit when something changed and none otherwise.
-- **config.leaves-out**: The export MUST leave out the database, logs, backups, Home Assistant's login tokens and login store, 2FA secrets and the Site's backup key.
+- **config.leaves-out**: The export MUST leave out the database, logs, backups, Home Assistant's login tokens and login store, 2FA secrets, the Site's backup key and `secrets.yaml`, which holds the reset token.
 - **config.read-only**: The export MUST only read Home Assistant and MUST work while the Box is marked provisioned.
 - **config.failure-shown**: A failed export MUST show in the Box's history with its reason.
+- **provision.site-time-zone**: Provisioning MUST set Home Assistant's time zone to the Site's time zone, so the nightly backup runs at 02:00 site time.
 - **provision.no-touch-after**: While a Box is marked provisioned, no Run MUST contact Home Assistant; a Reset and the nightly export are the only actions that reach it.
 
 ### Key Entities

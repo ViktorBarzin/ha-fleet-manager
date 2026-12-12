@@ -17,12 +17,14 @@ import { eq } from "drizzle-orm";
 
 import type { DomainList, PolledSite, SiteStatus } from "#/lib/fleet";
 import {
+	backupStatus,
 	boxEvents,
 	domainList,
 	requests,
 	siteStatus,
 } from "#/server/db/schema.server";
 import { adminUrl, testDb } from "#/test/db";
+import { FAKE_ADMIN_PASSWORD, startFakeWebdav } from "#/test/fake-webdav";
 import { childEnv } from "./cli";
 import { createWorker, type WorkerConfig } from "./worker";
 
@@ -420,6 +422,30 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		]);
 	});
 
+	test("reset.fleet-manager: a Reset runs fleet reset with no stdin, then polls status so its first steps show", async () => {
+		const w = worker();
+		await w.init();
+		const id = await queue("reset", "sim1");
+		await w.processNext();
+		const row = await request(id);
+		expect(row.state).toBe("done");
+		expect(row.output).toContain("did fleet reset sim1");
+		expect(calls().slice(2)).toEqual([
+			"fleet reset sim1",
+			"fleet status --json",
+		]);
+	});
+
+	test("reset.one-at-a-time: a refused Reset fails the Request with the CLI's reason", async () => {
+		const w = worker({ FAKE_FAIL: "reset" });
+		await w.init();
+		const id = await queue("reset", "sim1");
+		await w.processNext();
+		const row = await request(id);
+		expect(row.state).toBe("failed");
+		expect(row.output).toContain("homelab fleet: reset failed on purpose");
+	});
+
 	test("a failed command fails the Request with its stderr", async () => {
 		const w = worker({ FAKE_FAIL: "rotate" });
 		await w.init();
@@ -458,6 +484,31 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		expect((await request(id)).state).toBe("done");
 		const statusCalls = calls().filter((c) => c === "fleet status --json");
 		expect(statusCalls.length).toBeGreaterThanOrEqual(2);
+	}, 10_000);
+
+	test("backup.alert-stale: with a backup store, start-up and each poll read it into backup_status", async () => {
+		const store = startFakeWebdav();
+		try {
+			await t.db.delete(backupStatus);
+			const settings = {
+				url: store.url,
+				adminPassword: FAKE_ADMIN_PASSWORD,
+				quotaBytes: 1000,
+			};
+			const w = worker({}, 100, { store: settings });
+			await w.init();
+			const rows = await t.db.select().from(backupStatus);
+			expect(rows.map((r) => r.slug).sort()).toEqual(["_golden", "_store"]);
+			const reads = () =>
+				store.seen.filter((line) => line === "PROPFIND /all/sites/").length;
+			expect(reads()).toBe(1);
+			await w.start();
+			await Bun.sleep(350);
+			await w.stop();
+			expect(reads()).toBeGreaterThanOrEqual(3);
+		} finally {
+			store.stop();
+		}
 	}, 10_000);
 
 	test("on its interval the loop also re-reads the domain list", async () => {
@@ -547,7 +598,7 @@ describe.skipIf(!adminUrl)("the worker's checkout and Vault token", () => {
 	});
 });
 
-test("childEnv hands the CLI no database or Slack settings", () => {
+test("childEnv hands the CLI no database, Slack or backup store settings", () => {
 	expect(
 		childEnv({
 			PATH: "/bin",
@@ -558,6 +609,8 @@ test("childEnv hands the CLI no database or Slack settings", () => {
 			SLACK_WEBHOOK_URL_FILE: "/secrets/slack",
 			HOMELAB_BIN: "/usr/local/bin/homelab",
 			HOMELAB_SYNC_BRANCH: "master",
+			HA_FLEET_BACKUPS_ADMIN_PASSWORD: "pw-example",
+			HA_FLEET_BACKUPS_ADMIN_PASSWORD_FILE: "/secrets/store",
 		}),
 	).toEqual({ PATH: "/bin", VAULT_ADDR: "https://vault" });
 });

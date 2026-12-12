@@ -13,6 +13,7 @@ import { Route as FleetRouteImport } from './routes/_fleet'
 import { Route as HealthzRouteImport } from './routes/healthz'
 import { Route as PendingRouteImport } from './routes/pending'
 import { Route as FleetIndexRouteImport } from './routes/_fleet/index'
+import { Route as FleetBaseRouteImport } from './routes/_fleet/base'
 import { Route as FleetConnectionsRouteImport } from './routes/_fleet/connections'
 import { Route as FleetEnrollRouteImport } from './routes/_fleet/enroll'
 import { Route as FleetHistoryRouteImport } from './routes/_fleet/history'
@@ -44,6 +45,11 @@ const PendingRoute = PendingRouteImport.update({
 const FleetIndexRoute = FleetIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => FleetRoute,
+} as any)
+const FleetBaseRoute = FleetBaseRouteImport.update({
+  id: '/base',
+  path: '/base',
   getParentRoute: () => FleetRoute,
 } as any)
 const FleetConnectionsRoute = FleetConnectionsRouteImport.update({
@@ -116,6 +122,7 @@ export interface FileRoutesByFullPath {
   '/': typeof FleetIndexRoute
   '/healthz': typeof HealthzRoute
   '/pending': typeof PendingRoute
+  '/base': typeof FleetBaseRoute
   '/connections': typeof FleetConnectionsRoute
   '/enroll': typeof FleetEnrollRoute
   '/history': typeof FleetHistoryRoute
@@ -133,6 +140,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/healthz': typeof HealthzRoute
   '/pending': typeof PendingRoute
+  '/base': typeof FleetBaseRoute
   '/connections': typeof FleetConnectionsRoute
   '/enroll': typeof FleetEnrollRoute
   '/history': typeof FleetHistoryRoute
@@ -153,6 +161,7 @@ export interface FileRoutesById {
   '/_fleet': typeof FleetRouteWithChildren
   '/healthz': typeof HealthzRoute
   '/pending': typeof PendingRoute
+  '/_fleet/base': typeof FleetBaseRoute
   '/_fleet/connections': typeof FleetConnectionsRoute
   '/_fleet/enroll': typeof FleetEnrollRoute
   '/_fleet/history': typeof FleetHistoryRoute
@@ -174,6 +183,7 @@ export interface FileRouteTypes {
     | '/'
     | '/healthz'
     | '/pending'
+    | '/base'
     | '/connections'
     | '/enroll'
     | '/history'
@@ -191,6 +201,7 @@ export interface FileRouteTypes {
   to:
     | '/healthz'
     | '/pending'
+    | '/base'
     | '/connections'
     | '/enroll'
     | '/history'
@@ -210,6 +221,7 @@ export interface FileRouteTypes {
     | '/_fleet'
     | '/healthz'
     | '/pending'
+    | '/_fleet/base'
     | '/_fleet/connections'
     | '/_fleet/enroll'
     | '/_fleet/history'
@@ -266,6 +278,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof FleetIndexRouteImport
+      parentRoute: typeof FleetRoute
+    }
+    '/_fleet/base': {
+      id: '/_fleet/base'
+      path: '/base'
+      fullPath: '/base'
+      preLoaderRoute: typeof FleetBaseRouteImport
       parentRoute: typeof FleetRoute
     }
     '/_fleet/connections': {
@@ -363,6 +382,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface FleetRouteChildren {
+  FleetBaseRoute: typeof FleetBaseRoute
   FleetConnectionsRoute: typeof FleetConnectionsRoute
   FleetEnrollRoute: typeof FleetEnrollRoute
   FleetHistoryRoute: typeof FleetHistoryRoute
@@ -373,6 +393,7 @@ interface FleetRouteChildren {
 }
 
 const FleetRouteChildren: FleetRouteChildren = {
+  FleetBaseRoute: FleetBaseRoute,
   FleetConnectionsRoute: FleetConnectionsRoute,
   FleetEnrollRoute: FleetEnrollRoute,
   FleetHistoryRoute: FleetHistoryRoute,

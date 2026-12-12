@@ -192,8 +192,34 @@ describe.skipIf(!adminUrl)("storeStatus", () => {
 				historyCursor: null,
 				offlineSince: null,
 				offlineAlerted: false,
+				haSeenAt: t0,
 			},
 		]);
+	});
+
+	test("backup.alert-stale: the first poll whose Run names a Home Assistant version is kept as when Home Assistant was first seen", async () => {
+		const noHa = site("site-1", {
+			run: {
+				...(site("site-1").run as NonNullable<SiteStatus["run"]>),
+				ha_version: null,
+			},
+		});
+		await storeStatus(t.db, [noHa], t0, true);
+		let [row] = await t.db.select().from(siteStatus);
+		expect(row?.haSeenAt).toBeNull();
+		await storeStatus(t.db, [site("site-1")], t1, true);
+		[row] = await t.db.select().from(siteStatus);
+		expect(row?.haSeenAt).toEqual(t1);
+		// Later polls, with or without a version, keep the first time.
+		await storeStatus(t.db, [noHa], new Date("2026-12-09T10:20:00Z"), true);
+		await storeStatus(
+			t.db,
+			[site("site-1")],
+			new Date("2026-12-09T10:30:00Z"),
+			true,
+		);
+		[row] = await t.db.select().from(siteStatus);
+		expect(row?.haSeenAt).toEqual(t1);
 	});
 
 	test("a changed Release is reported and moves changed_at; a quiet Site only moves polled_at", async () => {

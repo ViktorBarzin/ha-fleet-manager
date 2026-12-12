@@ -19,6 +19,7 @@ import {
 } from "@viktorbarzin/pg";
 
 import { app } from "#/app.config";
+import type { StoreSettings } from "#/worker/store";
 import type { VaultLoginSettings } from "#/worker/vault";
 
 /**
@@ -371,6 +372,19 @@ export function vaultSettings(): VaultSettings | null {
 	};
 }
 
+const BACKUPS_URL = "https://ha-fleet-backups.viktorbarzin.me";
+/** 10 GiB, the bucket's quota (backup.quota). */
+const BACKUPS_QUOTA_BYTES = 10 * 1024 * 1024 * 1024;
+
+/**
+ * HA_FLEET_BACKUPS_URL: the fleet backup store's base URL, with no path.
+ * The web app shows `<url>/sites/` in Show logins; its Vault role cannot
+ * read the store's own secret.
+ */
+export function backupStoreUrl(): string {
+	return (env("HA_FLEET_BACKUPS_URL") ?? BACKUPS_URL).replace(/\/+$/, "");
+}
+
 /** The worker process (src/entrypoints/worker.ts). */
 export interface WorkerSettings {
 	/** HOMELAB_BIN, default `homelab` on PATH. */
@@ -390,6 +404,13 @@ export interface WorkerSettings {
 	vault: VaultLoginSettings | null;
 	/** SLACK_WEBHOOK_URL (or SLACK_WEBHOOK_URL_FILE); null sends nothing. */
 	slackWebhookUrl: string | null;
+	/**
+	 * The backup store read: HA_FLEET_BACKUPS_URL, the admin password
+	 * HA_FLEET_BACKUPS_ADMIN_PASSWORD (or its _FILE) and
+	 * HA_FLEET_BACKUPS_QUOTA_BYTES (default 10 GiB). Null without the
+	 * password: no store read.
+	 */
+	store: StoreSettings | null;
 	/** The whole environment, for the CLI (the worker strips its own names). */
 	env: Record<string, string | undefined>;
 }
@@ -413,6 +434,19 @@ export function workerSettings(): WorkerSettings {
 							"/var/run/secrets/kubernetes.io/serviceaccount/token",
 					},
 		slackWebhookUrl: secret("SLACK_WEBHOOK_URL"),
+		store: storeSettings(),
 		env: { ...runtimeEnv },
 	};
+}
+
+function storeSettings(): StoreSettings | null {
+	const adminPassword = secret("HA_FLEET_BACKUPS_ADMIN_PASSWORD");
+	if (adminPassword === null) return null;
+	const quota = env("HA_FLEET_BACKUPS_QUOTA_BYTES");
+	const quotaBytes = quota === null ? BACKUPS_QUOTA_BYTES : Number(quota);
+	if (!Number.isSafeInteger(quotaBytes) || quotaBytes <= 0)
+		throw new Error(
+			"HA_FLEET_BACKUPS_QUOTA_BYTES must be a whole number of bytes",
+		);
+	return { url: backupStoreUrl(), adminPassword, quotaBytes };
 }

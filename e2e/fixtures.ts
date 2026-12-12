@@ -69,6 +69,8 @@ export interface SeedSite {
 		port: number | null;
 		until: string;
 	}[];
+	/** When the online state last changed; now when unset. */
+	changedAt?: string;
 }
 
 /** A Site's status row, as the worker writes it after a poll. */
@@ -80,6 +82,7 @@ export async function seedSite({
 	error,
 	disk,
 	blocked,
+	changedAt,
 }: SeedSite): Promise<void> {
 	const domain = own ?? { domain: "example.com", host_prefix: "fleet-" };
 	await call("/site", {
@@ -103,6 +106,7 @@ export async function seedSite({
 			error: error ?? null,
 			...(blocked === undefined ? {} : { blocked }),
 		},
+		changed_at: changedAt ?? null,
 	});
 }
 
@@ -111,6 +115,9 @@ export interface SeedEvent {
 	kind: string;
 	message: string;
 	clock_set: boolean;
+	fields?: Record<string, string>;
+	/** When the worker stored it; now when unset. */
+	received_at?: string;
 }
 
 /** Box events as the worker stores them, oldest first; `history_gap` marks lost events. */
@@ -174,4 +181,18 @@ export async function shot(page: Page, name: string): Promise<void> {
 	const dir = process.env.E2E_SHOTS;
 	if (dir)
 		await page.screenshot({ path: `${dir}/${name}.png`, fullPage: true });
+}
+
+export interface SeedBackupRow {
+	/** A Site slug, `_store` or `_golden`. */
+	slug: string;
+	newest_at?: string;
+	bytes?: number;
+	quota_bytes?: number;
+	golden?: Record<string, string>;
+}
+
+/** The worker's read of the backup store, as backup_status rows. */
+export async function seedBackupStatus(rows: SeedBackupRow[]): Promise<void> {
+	await call("/backup-status", { rows });
 }

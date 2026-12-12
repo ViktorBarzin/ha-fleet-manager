@@ -10,10 +10,12 @@
  * `site_status` and `domain_list`, its caches of `homelab fleet status
  * --json` and `homelab fleet domain list --json`, and `box_events`, the
  * Boxes' history from the same poll; a status poll deletes the plan of
- * every Site it returns.
+ * every Site it returns. It also owns `backup_status`, what it read in the
+ * fleet backup store.
  */
 import { sql } from "drizzle-orm";
 import {
+	bigint,
 	bigserial,
 	boolean,
 	check,
@@ -26,6 +28,7 @@ import {
 	uniqueIndex,
 } from "drizzle-orm/pg-core";
 
+import type { GoldenInfo } from "#/lib/backups";
 import type { DomainList, SiteStatus } from "#/lib/fleet";
 import type { ImageType } from "#/lib/photo";
 
@@ -92,6 +95,12 @@ export const siteStatus = pgTable("site_status", {
 	offlineSince: at("offline_since"),
 	/** Slack was told the Box has been offline for an hour. */
 	offlineAlerted: boolean("offline_alerted").notNull().default(false),
+	/**
+	 * The first poll whose Run named a Home Assistant version: when the
+	 * backup alert counts from for a Site with no backup and no
+	 * `provisioned` event (backup.alert-stale).
+	 */
+	haSeenAt: at("ha_seen_at"),
 });
 
 /**
@@ -199,5 +208,28 @@ export const domainList = pgTable(
 	},
 	(table) => [check("domain_list_one_row", sql`${table.id} = 1`)],
 );
+
+/** The row of the store's totals in backup_status. */
+export const STORE_ROW = "_store";
+/** The row of the current golden backup in backup_status. */
+export const GOLDEN_ROW = "_golden";
+
+/**
+ * The fleet backup store as the worker last read it: one row per Site
+ * folder, `_store` with the totals and the quota, and `_golden` with the
+ * current golden backup. No `_golden` row means the store was not read yet.
+ */
+export const backupStatus = pgTable("backup_status", {
+	slug: text("slug").primaryKey(),
+	/** The newest backup in the Site's folder; null when it has none. */
+	newestAt: at("newest_at"),
+	/** The Site folder's bytes, the bucket's for `_store`, the golden file's for `_golden`. */
+	bytes: bigint("bytes", { mode: "number" }).notNull(),
+	/** Only for `_store`. */
+	quotaBytes: bigint("quota_bytes", { mode: "number" }),
+	/** Only for `_golden`; null when no golden backup is saved. */
+	golden: jsonb<GoldenInfo | null>("golden"),
+	readAt: at("read_at").notNull(),
+});
 
 export type RequestRow = typeof requests.$inferSelect;

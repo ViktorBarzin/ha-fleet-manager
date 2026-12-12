@@ -5,6 +5,7 @@
 - Reads `secret/ha-fleet/<slug>` and `secret/ha-fleet-backups`.
 - Sends `{"reset_token", "backup"}` (see `data-model.md`) as one JSON object on stdin to `ssh fleet@<box> sudo -n /usr/local/sbin/fleet-ops reset`.
 - Prints `{"slug":"<slug>","started":true}` and exits 0, or names the failure and exits 1: offline, `reset already running`, a Vault key missing.
+- The fleet manager keeps a `reset` Request queued while the Box is offline, and runs it once the status poll sees the Box online.
 
 ## `homelab fleet golden save <file>` (infra `cli/fleet_golden.go`)
 
@@ -66,6 +67,6 @@ Runs the playbook without taking `/run/fleet-pull.lock`; only `fleet-reset` call
 
 | alert | condition |
 |---|---|
-| `HaFleetBackupStoreNearFull` | `ha_fleet_backup_store_bytes / ha_fleet_backup_store_quota_bytes > 0.8` for 30 m |
-| `HaFleetSiteBackupStale` | `time() - ha_fleet_site_backup_newest_seconds > 36*3600` for 30 m |
-| `HaFleetBackupStatusStale` | `time() - ha_fleet_backup_status_read_seconds > 3600` |
+| `HAFleetBackupStoreNearFull` | `ha_fleet_backup_store_bytes / ha_fleet_backup_store_quota_bytes > 0.8` for 30 m |
+| `HAFleetSiteBackupStale` | `time() - ha_fleet_site_backup_newest_seconds > 36*3600` for 30 m |
+| `HAFleetBackupStatusStale` | `time() - ha_fleet_backup_status_read_seconds > 3600` |

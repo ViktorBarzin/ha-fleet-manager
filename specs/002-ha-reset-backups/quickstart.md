@@ -49,9 +49,9 @@ Run these on the simulated Box (infra doc, "Testing with a simulated box", Site 
 
 ## 6. Alerts
 
-1. Set the bucket quota to 20 MiB for the test. Expected: `HaFleetBackupStoreNearFull` fires once the bucket is past 16 MiB. Put the quota back after. (`backup.alert-near-quota`)
-2. Remove the backup location in `sim1`'s Home Assistant. Expected: `HaFleetSiteBackupStale` fires 36 h after the last backup. To shorten the test, run the rule with a 1-minute threshold. (`backup.alert-stale`)
-3. In Prometheus, evaluate `HaFleetBackupStatusStale`'s expression with 60 s in place of 3600. Expected: it is true for a moment before each 10-minute poll, and false right after one.
+1. Set the bucket quota to 20 MiB for the test. Expected: `HAFleetBackupStoreNearFull` fires once the bucket is past 16 MiB. Put the quota back after. (`backup.alert-near-quota`)
+2. Remove the backup location in `sim1`'s Home Assistant. Expected: `HAFleetSiteBackupStale` fires 36 h after the last backup. To shorten the test, run the rule with a 1-minute threshold. (`backup.alert-stale`)
+3. In Prometheus, evaluate `HAFleetBackupStatusStale`'s expression with 60 s in place of 3600. Expected: it is true for a moment before each 10-minute poll, and false right after one.
 4. Put 8 nightly backups of `sim1` in the store, one made by an earlier instance, and a pre-Reset backup dated 31 days ago. Expected: after the next poll, the 7 newest nightly ones stay, and the pre-Reset one is gone. (`backup.keeps-seven`, `backup.pre-reset-30d`)
 
 ## 7. No touch after provisioning

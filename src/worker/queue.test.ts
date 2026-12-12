@@ -9,7 +9,8 @@ import {
 } from "bun:test";
 import { eq } from "drizzle-orm";
 
-import { requests } from "#/server/db/schema.server";
+import type { SiteStatus } from "#/lib/fleet";
+import { requests, siteStatus } from "#/server/db/schema.server";
 import { adminUrl, testDb } from "#/test/db";
 import { claimNext, failOrphans, finishRequest } from "./queue";
 
@@ -22,8 +23,31 @@ afterAll(async () => {
 	if (adminUrl) await t.drop();
 });
 beforeEach(async () => {
-	if (adminUrl) await t.db.delete(requests);
+	if (!adminUrl) return;
+	await t.db.delete(requests);
+	await t.db.delete(siteStatus);
 });
+
+/** A Site as the last status poll stored it, online or not. */
+async function polled(slug: string, online: boolean) {
+	const payload: SiteStatus = {
+		slug,
+		serial: "ABC1234",
+		hostname: `fleet-${slug}.example.com`,
+		domain: "example.com",
+		host_prefix: "fleet-",
+		follows_default: true,
+		online,
+		last_seen: null,
+		run: null,
+		error: null,
+	};
+	const now = new Date();
+	await t.db
+		.insert(siteStatus)
+		.values({ slug, payload, changedAt: now, polledAt: now })
+		.onConflictDoUpdate({ target: siteStatus.slug, set: { payload } });
+}
 
 async function queue(kind: string, slug: string | null = "site-1", args = {}) {
 	const [row] = await t.db
@@ -95,6 +119,38 @@ describe.skipIf(!adminUrl)("the Request queue", () => {
 			expect(row?.args).toEqual(args);
 			expect(row?.state).toBe(ok ? "done" : "failed");
 		}
+	});
+
+	test("reset.fleet-manager: a Reset of an offline Box waits, and runs once a poll sees it online", async () => {
+		await polled("sim1", false);
+		const reset = await queue("reset", "sim1");
+		const run = await queue("run", "sim1");
+		// Other Requests go on past it; a Run on an offline Box is not held.
+		expect((await claimNext(t.db))?.id).toBe(run.id);
+		expect(await claimNext(t.db)).toBeNull();
+		await polled("sim1", true);
+		expect((await claimNext(t.db))?.id).toBe(reset.id);
+	});
+
+	test("reset.fleet-manager: a Reset waits for an offline Box with no time limit", async () => {
+		await polled("sim1", false);
+		const reset = await queue("reset", "sim1");
+		// Queued 30 hours ago, after a weekend power cut.
+		await t.db
+			.update(requests)
+			.set({ createdAt: new Date(Date.now() - 30 * 60 * 60 * 1000) })
+			.where(eq(requests.id, reset.id));
+		expect(await claimNext(t.db)).toBeNull();
+		expect((await t.db.select().from(requests)).map((r) => r.state)).toEqual([
+			"queued",
+		]);
+		await polled("sim1", true);
+		expect((await claimNext(t.db))?.id).toBe(reset.id);
+	});
+
+	test("reset.fleet-manager: a Reset of a Site no poll has seen is claimed, and the CLI says why it fails", async () => {
+		const reset = await queue("reset", "sim1");
+		expect((await claimNext(t.db))?.id).toBe(reset.id);
 	});
 
 	test("Requests a crashed worker left running fail with 'worker restarted'", async () => {

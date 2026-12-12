@@ -22,9 +22,12 @@ export interface CliOptions {
 	timeoutMs: number;
 }
 
-/** Names the CLI must not see: the worker's own database and Slack settings. */
+/**
+ * Names the CLI must not see: the worker's own database, Slack and backup
+ * store settings. The CLI reads the store's secret from Vault itself.
+ */
 const PRIVATE =
-	/^(DATABASE_|SLACK_WEBHOOK_URL|HOMELAB_BIN$|HOMELAB_CWD$|HOMELAB_SYNC_BRANCH$)/;
+	/^(DATABASE_|SLACK_WEBHOOK_URL|HOMELAB_BIN$|HOMELAB_CWD$|HOMELAB_SYNC_BRANCH$|HA_FLEET_BACKUPS_ADMIN_PASSWORD)/;
 
 /** The worker's environment minus what only the worker needs. */
 export function childEnv(

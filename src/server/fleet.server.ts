@@ -25,6 +25,7 @@ import {
 	exemptList,
 } from "#/lib/guard";
 import { fleetKeys } from "#/lib/query-keys";
+import { RESET_EVENT_KINDS, type ResetView, resetView } from "#/lib/reset";
 import {
 	boxEvents,
 	domainList,
@@ -311,6 +312,145 @@ async function enqueueDomainChange(
 		await publish(tx, [fleetKeys.requests], source);
 		return id;
 	});
+}
+
+/**
+ * Queue a Reset of one Box (reset.fleet-manager). While a reset Request
+ * for the Site is queued or running, another is refused, so a double
+ * click queues one; the Box itself refuses a Reset while one runs
+ * (reset.one-at-a-time).
+ */
+export async function enqueueReset(
+	db: Db,
+	who: string,
+	slug: string,
+	source: string | null = null,
+): Promise<number> {
+	return db.transaction(async (tx) => {
+		await tx.execute(
+			sql`select pg_advisory_xact_lock(hashtext(${`reset:${slug}`}))`,
+		);
+		if (!(await inFleet(tx, slug)))
+			throw new Error(`${slug} is not in the fleet`);
+		const [waiting] = await tx
+			.select({ id: requests.id })
+			.from(requests)
+			.where(
+				and(
+					eq(requests.kind, "reset"),
+					eq(requests.slug, slug),
+					inArray(requests.state, ["queued", "running"]),
+				),
+			)
+			.limit(1);
+		if (waiting)
+			throw new Error(
+				`A Reset of ${slug} is already queued. Follow it on this page.`,
+			);
+		const id = await insertRequest(tx, who, { kind: "reset", slug });
+		await publish(tx, [fleetKeys.requests, fleetKeys.reset(slug)], source);
+		return id;
+	});
+}
+
+/**
+ * Cancel a Reset that waits in the queue, e.g. for an offline Box
+ * (reset.fleet-manager). One the worker has taken runs to its end.
+ */
+export async function withdrawReset(
+	db: Db,
+	who: string,
+	slug: string,
+	source: string | null = null,
+): Promise<void> {
+	await db.transaction(async (tx) => {
+		const withdrawn = await tx
+			.update(requests)
+			.set({
+				state: "failed",
+				output: `Cancelled by ${who}.`,
+				finishedAt: new Date(),
+			})
+			.where(
+				and(
+					eq(requests.kind, "reset"),
+					eq(requests.slug, slug),
+					eq(requests.state, "queued"),
+				),
+			)
+			.returning({ id: requests.id });
+		if (withdrawn.length === 0)
+			throw new Error(
+				`No Reset of ${slug} is waiting in the queue; one that has started runs to its end.`,
+			);
+		await publish(tx, [fleetKeys.requests, fleetKeys.reset(slug)], source);
+	});
+}
+
+/** How many Reset events are read back: plenty for the newest Reset's steps. */
+const RESET_EVENTS_READ = 50;
+
+/** The Site's newest Reset, from its newest reset Request and the Box's Reset events (reset.reports). */
+export async function resetState(
+	db: Db,
+	slug: string,
+	now: Date = new Date(),
+): Promise<ResetView | null> {
+	const [[request], events, [status]] = await Promise.all([
+		db
+			.select({
+				state: requests.state,
+				createdAt: requests.createdAt,
+				startedAt: requests.startedAt,
+				finishedAt: requests.finishedAt,
+				output: requests.output,
+			})
+			.from(requests)
+			.where(and(eq(requests.kind, "reset"), eq(requests.slug, slug)))
+			.orderBy(desc(requests.id))
+			.limit(1),
+		db
+			.select({
+				id: boxEvents.id,
+				at: boxEvents.at,
+				receivedAt: boxEvents.receivedAt,
+				kind: boxEvents.kind,
+				fields: boxEvents.fields,
+			})
+			.from(boxEvents)
+			.where(
+				and(
+					eq(boxEvents.slug, slug),
+					inArray(boxEvents.kind, [...RESET_EVENT_KINDS]),
+				),
+			)
+			.orderBy(desc(boxEvents.id))
+			.limit(RESET_EVENTS_READ),
+		db
+			.select({ payload: siteStatus.payload, changedAt: siteStatus.changedAt })
+			.from(siteStatus)
+			.where(eq(siteStatus.slug, slug)),
+	]);
+	return resetView(
+		request
+			? {
+					state: request.state as RequestState,
+					createdAt: request.createdAt.toISOString(),
+					startedAt: request.startedAt?.toISOString() ?? null,
+					finishedAt: request.finishedAt?.toISOString() ?? null,
+					output: request.output,
+				}
+			: null,
+		events.map((event) => ({
+			...event,
+			at: event.at.toISOString(),
+			receivedAt: event.receivedAt.toISOString(),
+		})),
+		now,
+		// changed_at moves when the Box comes online, and on a few other
+		// changes, so it is no earlier than the time it came online.
+		status?.payload.online ? status.changedAt.toISOString() : null,
+	);
 }
 
 /** Set the fleet default: every Box that follows it moves. */

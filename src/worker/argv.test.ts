@@ -89,6 +89,11 @@ describe("invocationFor", () => {
 			["fleet", "tunnel", "rotate", "site-1"],
 		],
 		[
+			"reset.fleet-manager: reset one Box, nothing on stdin",
+			{ kind: "reset", slug: "sim1" },
+			["fleet", "reset", "sim1"],
+		],
+		[
 			"the fleet default",
 			{
 				kind: "default-domain",

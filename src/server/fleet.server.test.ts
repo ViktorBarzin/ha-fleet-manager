@@ -26,6 +26,7 @@ import {
 	enqueue,
 	enqueueDefaultDomain,
 	enqueueEnroll,
+	enqueueReset,
 	enqueueSiteDomain,
 	getPlan,
 	getSite,
@@ -35,7 +36,9 @@ import {
 	listRequests,
 	listSites,
 	planView,
+	resetState,
 	savePlan,
+	withdrawReset,
 } from "./fleet.server";
 
 const ID = "0123456789abcdef0123456789abcdef";
@@ -479,5 +482,149 @@ describe.skipIf(!adminUrl)("a Box's history", () => {
 			polledAt: null,
 			exempt: [],
 		});
+	});
+});
+
+describe.skipIf(!adminUrl)("a Reset", () => {
+	const now = new Date("2026-12-12T10:00:00Z");
+
+	async function inFleet(slug: string) {
+		await t.db
+			.insert(siteStatus)
+			.values({ slug, payload: site(slug), changedAt: now, polledAt: now });
+	}
+
+	test("reset.fleet-manager: queues one reset Request for a Site in the fleet, and refuses a Site that is not", async () => {
+		await expect(enqueueReset(t.db, "anna", "sim1")).rejects.toThrow(
+			"sim1 is not in the fleet",
+		);
+		await inFleet("sim1");
+		await enqueueReset(t.db, "anna", "sim1");
+		expect(
+			(await t.db.select().from(requests)).map((r) => [
+				r.kind,
+				r.slug,
+				r.args,
+				r.state,
+				r.requestedBy,
+			]),
+		).toEqual([["reset", "sim1", {}, "queued", "anna"]]);
+	});
+
+	test("reset.one-at-a-time: a double click, or a second admin while one waits or runs, queues one", async () => {
+		await inFleet("sim1");
+		await inFleet("site-2");
+		const results = await Promise.allSettled([
+			enqueueReset(t.db, "anna", "sim1"),
+			enqueueReset(t.db, "anna", "sim1"),
+		]);
+		expect(results.map((r) => r.status).sort()).toEqual([
+			"fulfilled",
+			"rejected",
+		]);
+		await t.db.update(requests).set({ state: "running" });
+		await expect(enqueueReset(t.db, "boris", "sim1")).rejects.toThrow(
+			"A Reset of sim1 is already queued",
+		);
+		// Another Site's Reset is its own.
+		await enqueueReset(t.db, "boris", "site-2");
+		await t.db
+			.update(requests)
+			.set({ state: "done" })
+			.where(eq(requests.slug, "sim1"));
+		await enqueueReset(t.db, "boris", "sim1");
+		expect(await t.db.select().from(requests)).toHaveLength(3);
+	});
+
+	test("reset.fleet-manager: a queued Reset can be cancelled; one already started cannot", async () => {
+		await inFleet("sim1");
+		await expect(withdrawReset(t.db, "boris", "sim1")).rejects.toThrow(
+			"No Reset of sim1 is waiting",
+		);
+		await enqueueReset(t.db, "anna", "sim1");
+		await withdrawReset(t.db, "boris", "sim1");
+		const [row] = await t.db.select().from(requests);
+		expect([row?.state, row?.output]).toEqual([
+			"failed",
+			"Cancelled by boris.",
+		]);
+		expect(row?.finishedAt).toBeInstanceOf(Date);
+		expect((await resetState(t.db, "sim1"))?.note).toBe("Cancelled by boris.");
+
+		// The worker took it first: it runs.
+		await enqueueReset(t.db, "anna", "sim1");
+		await t.db
+			.update(requests)
+			.set({ state: "running" })
+			.where(eq(requests.state, "queued"));
+		await expect(withdrawReset(t.db, "boris", "sim1")).rejects.toThrow(
+			"No Reset of sim1 is waiting",
+		);
+	});
+
+	test("reset.reports: the newest Request and the Box's Reset events, other events left out", async () => {
+		await inFleet("sim1");
+		const online = { ...site("sim1"), online: true };
+		await t.db.update(siteStatus).set({ payload: online });
+		expect(await resetState(t.db, "sim1")).toBeNull();
+		await t.db.insert(requests).values({
+			kind: "reset",
+			slug: "sim1",
+			requestedBy: "anna",
+			state: "done",
+			createdAt: now,
+			startedAt: now,
+			finishedAt: now,
+		});
+		const minutes = (m: number) => new Date(now.getTime() + m * 60_000);
+		expect((await resetState(t.db, "sim1", minutes(5)))?.phase).toBe("queued");
+		const event = (kind: string, m: number, fields = {}) => ({
+			slug: "sim1",
+			at: minutes(m),
+			kind,
+			message: kind,
+			clockSet: true,
+			fields,
+			receivedAt: minutes(m + 1),
+		});
+		await t.db
+			.insert(boxEvents)
+			.values([
+				event("reset_started", 1, { by: "fleet-manager" }),
+				event("power_cut", 2),
+				event("reset_no_backup", 16, { reason: "no answer" }),
+				event("reset_wiped", 17),
+			]);
+		const view = await resetState(t.db, "sim1", minutes(30));
+		expect(view?.phase).toBe("running");
+		expect(view?.by).toBe("fleet-manager");
+		expect(view?.steps.map((s) => s.label)).toEqual([
+			"Started",
+			"No backup",
+			"Wiped",
+		]);
+		// Online 90 minutes since the last step reached us: no result.
+		expect((await resetState(t.db, "sim1", minutes(18 + 89)))?.phase).toBe(
+			"running",
+		);
+		expect((await resetState(t.db, "sim1", minutes(18 + 91)))?.phase).toBe(
+			"stalled",
+		);
+		// While the Box is offline, the Reset still runs.
+		await t.db.update(siteStatus).set({ payload: site("sim1") });
+		expect((await resetState(t.db, "sim1", minutes(18 + 300)))?.phase).toBe(
+			"running",
+		);
+		// Back online: 90 minutes count from the poll that saw it.
+		await t.db.update(siteStatus).set({
+			payload: online,
+			changedAt: minutes(18 + 300),
+		});
+		expect(
+			(await resetState(t.db, "sim1", minutes(18 + 300 + 89)))?.phase,
+		).toBe("running");
+		expect(
+			(await resetState(t.db, "sim1", minutes(18 + 300 + 91)))?.phase,
+		).toBe("stalled");
 	});
 });

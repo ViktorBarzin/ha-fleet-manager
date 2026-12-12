@@ -3,19 +3,33 @@
  * `FOR UPDATE SKIP LOCKED`, so two workers during a rollout never run the
  * same one. Each change tells the open pages to refetch (realtime).
  */
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { fleetKeys } from "#/lib/query-keys";
-import { type RequestRow, requests } from "#/server/db/schema.server";
+import {
+	type RequestRow,
+	requests,
+	siteStatus,
+} from "#/server/db/schema.server";
 import type { Db } from "#/server/db.server";
 import { invalidate } from "./notify";
 
-/** The oldest queued Request, now `running`; null when none is queued. */
+/**
+ * A Reset of a Box the last status poll saw offline waits in the queue:
+ * it runs once a poll sees the Box online again (reset.fleet-manager),
+ * however long that takes. A Fleet admin can cancel it meanwhile.
+ */
+const waitsForBox = sql`${requests.kind} = 'reset' and exists (
+	select 1 from ${siteStatus}
+	where ${siteStatus.slug} = ${requests.slug}
+	and ${siteStatus.payload}->>'online' = 'false')`;
+
+/** The oldest queued Request that may run now, now `running`; null when none. */
 export async function claimNext(db: Db): Promise<RequestRow | null> {
 	return db.transaction(async (tx) => {
 		const [next] = await tx
 			.select({ id: requests.id })
 			.from(requests)
-			.where(eq(requests.state, "queued"))
+			.where(and(eq(requests.state, "queued"), sql`not (${waitsForBox})`))
 			.orderBy(asc(requests.id))
 			.limit(1)
 			.for("update", { skipLocked: true });

@@ -34,6 +34,7 @@ export const REQUEST_KINDS = [
 	"default-domain",
 	"site-domain",
 	"exempt",
+	"reset",
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -109,7 +110,8 @@ export type FleetRequest =
 	| { kind: "rotate"; slug: string }
 	| { kind: "default-domain"; choice: DomainChoice }
 	| { kind: "site-domain"; slug: string; own_domain: DomainChoice | null }
-	| { kind: "exempt"; slug: string; address: string; action: ExemptAction };
+	| { kind: "exempt"; slug: string; address: string; action: ExemptAction }
+	| { kind: "reset"; slug: string };
 
 const empty = z.object({}).strict();
 /** An own domain in stored args: `domain` and `host_prefix` both, or neither. */
@@ -203,7 +205,8 @@ export function parseRequest(
 			};
 		}
 		case "remove":
-		case "rotate": {
+		case "rotate":
+		case "reset": {
 			const parsed = empty.safeParse(raw);
 			if (!parsed.success) return argsError(kind, parsed.error);
 			if (slugValue === null)
@@ -267,6 +270,7 @@ export function requestColumns(request: FleetRequest): {
 		}
 		case "remove":
 		case "rotate":
+		case "reset":
 		case "run":
 			return { kind: request.kind, slug: request.slug, args: {} };
 		case "default-domain":
@@ -342,22 +346,38 @@ const isoTime = z
 	.max(40)
 	.refine((value) => !Number.isNaN(Date.parse(value)), "an RFC 3339 time");
 
+/** An event kind or field name, as the CLI checks it (infra cli/fleet_ops.go). */
+const EVENT_NAME_RE = /^[a-z][a-z0-9_]{0,39}$/;
+/** The longest message or field value the CLI passes on. */
+const MAX_EVENT_TEXT = 1000;
+
 /**
  * One event from the Box's history (`fleet-ops history`): a power cut, a
- * moved cable, a restart, a blocked device. `message` is one plain English
- * line the Box wrote; `clock_set` is false when the Box wrote it before its
- * clock was set, so `at` may be wrong.
+ * moved cable, a restart, a blocked device, a Reset step. `message` is one
+ * plain English line the Box wrote; `clock_set` is false when the Box wrote
+ * it before its clock was set, so `at` may be wrong.
  */
 export const boxEvent = z.object({
 	at: isoTime,
-	kind: z.string().regex(/^[a-z_]{1,32}$/),
-	message: z.string().max(500),
+	kind: z.string().regex(EVENT_NAME_RE),
+	message: z.string().max(MAX_EVENT_TEXT),
 	clock_set: z.boolean(),
 	fields: z
-		.record(z.string().regex(/^[a-z_]{1,32}$/), z.string().max(500))
+		.record(z.string().regex(EVENT_NAME_RE), z.string().max(MAX_EVENT_TEXT))
 		.default({}),
 });
 export type BoxEvent = z.infer<typeof boxEvent>;
+
+/**
+ * What a Box event's fields add to its fixed message: a backup's `name`
+ * and the `reason` a step failed or was skipped. Null when neither is set.
+ */
+export function eventDetail(fields: Record<string, string>): string | null {
+	const parts = [fields.name, fields.reason]
+		.map((value) => value?.trim() ?? "")
+		.filter((value) => value !== "");
+	return parts.length === 0 ? null : parts.join(": ");
+}
 
 /** The kind of the row the worker stores where the Box's journal lost events it had not read. */
 export const HISTORY_GAP_KIND = "history_gap";
@@ -481,6 +501,7 @@ export const KIND_LABELS: Record<RequestKind, string> = {
 	"default-domain": "Set fleet default",
 	"site-domain": "Set Box domain",
 	exempt: "Exempt a device",
+	reset: "Reset",
 };
 
 /** A stored kind's label; a kind an older release ran shows as stored. */

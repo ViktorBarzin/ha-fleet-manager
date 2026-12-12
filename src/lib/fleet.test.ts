@@ -5,6 +5,7 @@ import {
 	cloudflareDomain,
 	domainChoice,
 	enrollInput,
+	eventDetail,
 	fleetDefault,
 	kindLabel,
 	parseRequest,
@@ -114,6 +115,8 @@ describe("parseRequest", () => {
 			{ kind: "run", slug: "site-1" },
 			{ kind: "run", slug: null },
 			{ kind: "rotate", slug: "site-1" },
+			// reset.fleet-manager
+			{ kind: "reset", slug: "sim1" },
 			{
 				kind: "default-domain",
 				choice: { domain: "example.org", host_prefix: "fleet-" },
@@ -177,6 +180,13 @@ describe("parseRequest", () => {
 		["a removed move", "move", null, { domain: "example.org" }],
 		["remove with no site", "remove", null, {}],
 		["rotate with no site", "rotate", null, {}],
+		["reset.fleet-manager: reset with no site", "reset", null, {}],
+		[
+			"reset.fleet-manager: reset with arguments",
+			"reset",
+			"sim1",
+			{ force: "yes" },
+		],
 		["enroll with no site", "enroll", null, enrollArgs],
 		["a bad slug", "run", "Bad Slug", {}],
 		["extra arguments", "run", "site-1", { force: "yes" }],
@@ -298,6 +308,7 @@ describe("parseRequest", () => {
 		expect(kindLabel("default-domain")).toBe("Set fleet default");
 		expect(kindLabel("site-domain")).toBe("Set Box domain");
 		expect(kindLabel("enroll")).toBe("Enroll");
+		expect(kindLabel("reset")).toBe("Reset");
 		expect(kindLabel("use-domain")).toBe("use-domain");
 	});
 });
@@ -453,7 +464,7 @@ describe("siteStatus history and guard fields", () => {
 				event,
 				{ ...event, at: "yesterday" },
 				{ ...event, kind: "<!channel>" },
-				{ ...event, message: "x".repeat(501) },
+				{ ...event, message: "x".repeat(1001) },
 				{ ...event, fields: { "<b>": "x" } },
 			],
 			blocked: [
@@ -464,6 +475,31 @@ describe("siteStatus history and guard fields", () => {
 		});
 		expect(parsed.events).toEqual([event]);
 		expect(parsed.blocked).toEqual([blocked]);
+	});
+
+	test("reset.reports: takes the Reset and provisioning events, field names with digits and texts up to 1000 characters", () => {
+		const provisioned = {
+			at: "2026-12-12T09:40:00Z",
+			kind: "provisioned",
+			message: "Home Assistant is provisioned.",
+			clock_set: true,
+			fields: { golden_sha256: "a".repeat(64) },
+		};
+		const failed = {
+			...provisioned,
+			kind: "config_export_failed",
+			fields: { reason: "x".repeat(1000) },
+		};
+		const parsed = siteStatus.parse({
+			...good,
+			events: [
+				provisioned,
+				failed,
+				{ ...failed, fields: { reason: "x".repeat(1001) } },
+				{ ...failed, fields: { "1st": "x" } },
+			],
+		});
+		expect(parsed.events).toEqual([provisioned, failed]);
 	});
 
 	test("refuses a cursor with spaces or control characters", () => {
@@ -548,5 +584,34 @@ describe("fleetDefault", () => {
 		expect(
 			fleetDefault.safeParse({ ...good, host_prefix: "a.b" }).success,
 		).toBe(false);
+	});
+});
+
+describe("eventDetail", () => {
+	test("config.failure-shown: a Box event's reason shows beside its message", () => {
+		expect(
+			eventDetail({ reason: "pushing to the Site repo failed: timeout" }),
+		).toBe("pushing to the Site repo failed: timeout");
+		// The golden backup that was not used says why (golden scenario 6).
+		expect(
+			eventDetail({
+				reason: "Home Assistant refused to restore it: password_incorrect",
+			}),
+		).toBe("Home Assistant refused to restore it: password_incorrect");
+	});
+
+	test("reset.reports: a backup's name shows, before any reason", () => {
+		expect(eventDetail({ name: "Pre-Reset 2026-12-12T10:00:21Z" })).toBe(
+			"Pre-Reset 2026-12-12T10:00:21Z",
+		);
+		expect(eventDetail({ name: "a", reason: "b" })).toBe("a: b");
+	});
+
+	test("other fields and empty values show nothing", () => {
+		expect(eventDetail({})).toBeNull();
+		expect(
+			eventDetail({ by: "home-assistant", golden_sha256: "ab" }),
+		).toBeNull();
+		expect(eventDetail({ reason: " " })).toBeNull();
 	});
 });

@@ -180,6 +180,18 @@ describe.skipIf(!ready)("the built server", () => {
 		);
 	});
 
+	test("backup.alert-near-quota: /metrics carries the backup store's gauges from backup_status", async () => {
+		await database.client`insert into backup_status (slug, bytes, quota_bytes, read_at)
+			values ('_store', 4096, 10737418240, now())
+			on conflict (slug) do nothing`;
+		const text = await (await fetch(`${server.metricsOrigin}/metrics`)).text();
+		expect(text).toMatch(/^ha_fleet_backup_store_bytes 4096$/m);
+		expect(text).toMatch(/^ha_fleet_backup_store_quota_bytes 10737418240$/m);
+		expect(text).toMatch(/^ha_fleet_backup_status_read_seconds \d+/m);
+		expect(text).toContain("# TYPE ha_fleet_site_backup_newest_seconds gauge");
+		await database.client`delete from backup_status`;
+	});
+
 	test("the LISTEN connection opens at boot", async () => {
 		const deadline = Date.now() + 10_000;
 		for (;;) {

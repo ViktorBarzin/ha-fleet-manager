@@ -35,7 +35,7 @@ Facts marked "source" were read in the Home Assistant 2026.12.2 code installed o
   1. Onboard the Site's admin as today, so Home Assistant is never open. This closes challenger B's finding 1: cloudflared starts before `ha_bootstrap` (`site.yml:71-85`), and the onboarding backup endpoints need no login.
   2. Read `golden/current.json` with the Site login. If it exists, download `golden/<sha256>.tar` to `/var/lib/ha-fleet/golden/` and check its sha256.
   3. Upload it with the authenticated `POST /api/backup/upload?agent_id=hassio.local`. Read `database_included` from `backup/details`, then send `backup/restore` with the golden key and `restore_database` set to match it.
-  4. Treat a dropped connection as "restore started", because the Supervisor stops Core mid-call (challenger A: `hassio/backup.py:653-654`). Poll until Core answers again.
+  4. Treat a dropped connection as "restore started", because the Supervisor stops Core mid-call (challenger A: `hassio/backup.py:653-654`). Poll until Core answers again, for up to 45 minutes: the Supervisor may install the golden backup's Core version first. Then delete the uploaded golden backup from the local backups with `backup/delete`, so the Site's Backups page does not list it.
   5. On any failure before the restore starts, keep the fresh Home Assistant and write `golden_skipped` with the reason (`golden.never-open`).
   6. Keep `golden.json` on the Box with the sha256 and the owner login until the mark is written, so a rerun after a crash can still sign in.
 - **Rationale**: Only Home Assistant itself is restored, not add-ons (source: `backup/onboarding.py:111-114`, the same for the authenticated path). The golden backup carries config and dashboards; add-ons are out of scope.
@@ -89,7 +89,7 @@ Facts marked "source" were read in the Home Assistant 2026.12.2 code installed o
 ## R9. Config export
 
 - **Decision**: `fleet-config-export.timer` runs at 01:30 site time:
-  1. `tar` the config directory over the HAOS shell, leaving out `home-assistant_v2.db*`, `*.log*`, `backups/`, `tts/`, `deps/`, `.storage/auth`, `.storage/auth_provider.*`, `.storage/auth_module.*` and `.storage/backup`.
+  1. `tar` the config directory over the HAOS shell, leaving out `home-assistant_v2.db*`, `*.log*`, `backups/`, `tts/`, `deps/`, `.storage/auth`, `.storage/auth_provider.*`, `.storage/auth_module.*`, `.storage/backup` and `secrets.yaml`.
   2. Unpack it into `ha-config/` of the clone `/var/lib/ha-fleet/site-export`.
   3. Commit only when something changed, then `pull --rebase` and push with the Site deploy key, retrying once.
   4. Write `config_export_failed` with the reason on failure.
@@ -105,7 +105,7 @@ Facts marked "source" were read in the Home Assistant 2026.12.2 code installed o
      - `ha_fleet_backup_store_bytes` and `ha_fleet_backup_store_quota_bytes`
      - `ha_fleet_site_backup_newest_seconds{site}` for every provisioned Site, with its provisioning time when it has no backup
      - `ha_fleet_backup_status_read_seconds`
-  5. PrometheusRules: `HaFleetBackupStoreNearFull` above 80%, `HaFleetSiteBackupStale` after 36 h, and `HaFleetBackupStatusStale` when the worker has not read the store for 1 h.
+  5. PrometheusRules: `HAFleetBackupStoreNearFull` above 80%, `HAFleetSiteBackupStale` after 36 h, and `HAFleetBackupStatusStale` when the worker has not read the store for 1 h.
 - **Rationale**: Without the extra series and the third rule, a Site without backups, or a stopped worker, would go unnoticed (challenger B).
 
 ## R11. Secrets and Vault paths

@@ -16,10 +16,12 @@ import {
 	When,
 } from "#/components/fleet";
 import { ProfileField } from "#/components/profile-field";
+import { ResetSection } from "#/components/reset";
 import { SitePhotoCard } from "#/components/site-photo";
 import { InstallBar, Timeline } from "#/components/stages";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
+import { BACKUP_SETTINGS, STORE_SETUP_HINT } from "#/lib/backups";
 import { canMoveBox, hostname } from "#/lib/domains";
 import {
 	APPLY_HINT,
@@ -219,6 +221,8 @@ function SitePage() {
 				<ErrorNote error={action.error} />
 			</Section>
 
+			{status ? <ResetSection slug={slug} online={status.online} /> : null}
+
 			<SitePhotoCard slug={slug} version={photo} />
 
 			{status ? <DomainCard slug={slug} status={status} /> : null}
@@ -384,9 +388,9 @@ function Logins({ slug }: { slug: string }) {
 			}
 		>
 			<p className="text-sm text-muted-foreground">
-				The Site's HA admin login, its Installer login and the Box's console
-				login. Showing them needs a sign-in within the last 10 minutes, and each
-				time is recorded.
+				The Site's HA admin login, its Installer login, the Box's console login,
+				and the Site's backup store login and backup key. Showing them needs a
+				sign-in within the last 10 minutes, and each time is recorded.
 			</p>
 			<ErrorNote error={reveal.error} />
 			{answer?.kind === "sign-in-again" ? (
@@ -437,6 +441,44 @@ function Logins({ slug }: { slug: string }) {
 							</span>
 						</div>
 					) : null}
+					{answer.store ? (
+						<div
+							className="flex flex-col gap-1 rounded-md border p-3 text-sm sm:col-span-2"
+							data-testid="store-login"
+						>
+							<span className="font-medium">Backup store</span>
+							<span>
+								<span className="text-muted-foreground">URL </span>
+								<code className="break-all">{answer.store.url}</code>
+								<span className="text-muted-foreground">
+									{" "}
+									with backup path <code>/</code>
+								</span>
+							</span>
+							<span>
+								<span className="text-muted-foreground">User </span>
+								<code>{answer.store.username}</code>
+							</span>
+							<span>
+								<span className="text-muted-foreground">Password </span>
+								<code className="break-all">{answer.store.password}</code>
+							</span>
+							<span>
+								<span className="text-muted-foreground">Backup key </span>
+								<code className="break-all">{answer.store.key}</code>
+							</span>
+							<span className="text-xs text-muted-foreground">
+								{BACKUP_SETTINGS} {STORE_SETUP_HINT}
+							</span>
+						</div>
+					) : (
+						<p
+							className="text-xs text-muted-foreground sm:col-span-2"
+							data-testid="no-store-login"
+						>
+							No backup store login for this Site yet.
+						</p>
+					)}
 					<p className="text-xs text-muted-foreground sm:col-span-2">
 						Home Assistant at https://{answer.hostname}
 					</p>

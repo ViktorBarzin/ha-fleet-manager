@@ -5,7 +5,9 @@
  *   bun /app/entrypoints/worker.js
  *
  * Env: DATABASE_URL, DATABASE_PASSWORD_FILE, HOMELAB_BIN, HOMELAB_CWD,
- * HOMELAB_SYNC_BRANCH, VAULT_ADDR and VAULT_ROLE, SLACK_WEBHOOK_URL, plus
+ * HOMELAB_SYNC_BRANCH, VAULT_ADDR and VAULT_ROLE, SLACK_WEBHOOK_URL,
+ * HA_FLEET_BACKUPS_URL, HA_FLEET_BACKUPS_ADMIN_PASSWORD and
+ * HA_FLEET_BACKUPS_QUOTA_BYTES (the backup store read), plus
  * whatever `homelab fleet` needs (SSH, VPN, presence).
  * SIGTERM stops claiming and exits once the Request in hand has finished.
  */
@@ -42,6 +44,7 @@ const worker = createWorker({
 	...(homelabCwd ? { cwd: homelabCwd } : {}),
 	env: childEnv(settings.env),
 	slackWebhookUrl: settings.slackWebhookUrl,
+	store: settings.store,
 	...(homelabCwd && syncBranch
 		? { syncCheckout: () => syncCheckout(homelabCwd, syncBranch) }
 		: {}),
@@ -60,5 +63,6 @@ getLogger("ha-fleet.worker").info("worker starting", {
 	sync: syncBranch,
 	vaultRole: vault?.role ?? null,
 	slack: settings.slackWebhookUrl !== null,
+	store: settings.store?.url ?? null,
 });
 await worker.start();

@@ -29,10 +29,21 @@ const SECRET = {
 	installer_totp: INSTALLER_TOTP,
 	console_username: "fleet",
 	console_password: "console-pass",
+	backup_key: "backup-key-example",
+	store_username: "site-site-1-v1",
+	store_password: "store-pass",
 	hostname: "fleet-site-1.example.com",
 };
-/** A Site whose secret predates the console login. */
-const { console_username: _u, console_password: _p, ...OLD_SECRET } = SECRET;
+/** A Site whose secret predates the console login and the backup store. */
+const {
+	console_username: _u,
+	console_password: _p,
+	backup_key: _k,
+	store_username: _su,
+	store_password: _sp,
+	...OLD_SECRET
+} = SECRET;
+const STORE = "https://store.example.com";
 
 let vault: ReturnType<typeof Bun.serve>;
 let logins = 0;
@@ -95,8 +106,15 @@ function reader() {
 describe.skipIf(!adminUrl)("revealLogins", () => {
 	const now = 1_765_274_400_000;
 
-	test("shows both logins with the current codes and writes a reveals row", async () => {
-		const shown = await revealLogins(t.db, reader(), "viktor", "site-1", now);
+	test("shows both logins with the current codes, the store login and the backup key, and writes a reveals row (backup.settings-shown)", async () => {
+		const shown = await revealLogins(
+			t.db,
+			reader(),
+			"viktor",
+			"site-1",
+			now,
+			STORE,
+		);
 		expect(shown).toEqual({
 			slug: "site-1",
 			hostname: "fleet-site-1.example.com",
@@ -117,6 +135,12 @@ describe.skipIf(!adminUrl)("revealLogins", () => {
 				},
 			],
 			console: { username: "fleet", password: "console-pass" },
+			store: {
+				url: "https://store.example.com/sites/",
+				username: "site-site-1-v1",
+				password: "store-pass",
+				key: "backup-key-example",
+			},
 		});
 		const rows = await t.db.select().from(reveals);
 		expect(rows.map((r) => [r.who, r.slug, r.kind])).toEqual([
@@ -124,39 +148,47 @@ describe.skipIf(!adminUrl)("revealLogins", () => {
 		]);
 	});
 
-	test("a Site made before the console login shows the other logins and no console", async () => {
-		const shown = await revealLogins(t.db, reader(), "viktor", "old-site", now);
+	test("backup.settings-shown: a Site made before the console login and the store shows the other logins, no console and no store", async () => {
+		const shown = await revealLogins(
+			t.db,
+			reader(),
+			"viktor",
+			"old-site",
+			now,
+			STORE,
+		);
 		expect(shown?.logins.map((l) => l.label)).toEqual([
 			"HA admin",
 			"Installer",
 		]);
 		expect(shown?.console).toBeNull();
+		expect(shown?.store).toBeNull();
 	});
 
 	test("logs in to Vault once and reuses the token", async () => {
 		const vaultReader = reader();
-		await revealLogins(t.db, vaultReader, "viktor", "site-1", now);
-		await revealLogins(t.db, vaultReader, "viktor", "site-1", now);
+		await revealLogins(t.db, vaultReader, "viktor", "site-1", now, STORE);
+		await revealLogins(t.db, vaultReader, "viktor", "site-1", now, STORE);
 		expect(logins).toBe(1);
 	});
 
 	test("a Site with no logins in Vault shows nothing and writes no row", async () => {
 		expect(
-			await revealLogins(t.db, reader(), "viktor", "site-9", now),
+			await revealLogins(t.db, reader(), "viktor", "site-9", now, STORE),
 		).toBeNull();
 		expect(await t.db.select().from(reveals)).toEqual([]);
 	});
 
 	test("reads only under the login prefix: a bad slug never reaches Vault", async () => {
 		await expect(
-			revealLogins(t.db, reader(), "viktor", "../ha-fleet/site-1", now),
+			revealLogins(t.db, reader(), "viktor", "../ha-fleet/site-1", now, STORE),
 		).rejects.toThrow("not a Site");
 		expect(seen).toEqual([]);
 	});
 
 	test("a secret in the wrong shape is an error, not half a login", async () => {
 		await expect(
-			revealLogins(t.db, reader(), "viktor", "broken", now),
+			revealLogins(t.db, reader(), "viktor", "broken", now, STORE),
 		).rejects.toThrow();
 		expect(await t.db.select().from(reveals)).toEqual([]);
 	});

@@ -10,9 +10,16 @@
  * and after each domain change it caches `homelab fleet domain list
  * --json` in domain_list.
  *
+ * A Reset of a Box the last poll saw offline waits in the queue until a
+ * poll sees it online (claimNext).
+ *
  * Before each Request it brings the infra checkout to the newest commit
  * (syncCheckout), and each CLI run gets its own Vault token (vaultToken).
  * When either fails, the Request fails and nothing runs.
+ *
+ * With a backup store configured, it reads the store at start and beside
+ * every status poll (store.ts): it prunes old backups and stores sizes,
+ * newest backups and the golden backup in backup_status.
  */
 import { getLogger, type Logger } from "@viktorbarzin/log";
 
@@ -31,6 +38,7 @@ import {
 	storeDomainList,
 	storeStatus,
 } from "./status";
+import { type MetadataCache, pollStore, type StoreSettings } from "./store";
 import type { VaultToken } from "./vault";
 
 export const STATUS_INTERVAL_MS = 10 * 60 * 1000;
@@ -58,6 +66,8 @@ export interface WorkerConfig {
 	log?: Logger;
 	/** The clock a status poll is stored at; tests move it. */
 	now?: () => Date;
+	/** The fleet backup store; unset reads no store. */
+	store?: StoreSettings | null;
 }
 
 /** These touch a Box or the Site list, so the status poll follows them. */
@@ -68,6 +78,7 @@ const POLL_AFTER = new Set([
 	"remove",
 	"default-domain",
 	"site-domain",
+	"reset",
 ]);
 /** These change the fleet default or a Box's domain, so the domain list is read again. */
 const DOMAIN_KINDS = new Set(["default-domain", "site-domain"]);
@@ -152,6 +163,22 @@ export function createWorker(config: WorkerConfig) {
 		);
 		for (const site of changed)
 			await slack(statusMessage(site.slug, site.changes));
+	}
+
+	/** Each backup's metadata, read once (store.ts). */
+	const backupMetadata: MetadataCache = new Map();
+
+	/** Read and prune the backup store; a failure writes nothing. */
+	async function readStore(): Promise<void> {
+		if (!config.store) return;
+		const result = await pollStore(config.db, config.store, {
+			now: clock(),
+			metadata: backupMetadata,
+		});
+		if (result.deleted.length > 0)
+			log.info("old backups deleted from the store", {
+				deleted: result.deleted,
+			});
 	}
 
 	/** A failure keeps the domain list stored before. */
@@ -275,6 +302,7 @@ export function createWorker(config: WorkerConfig) {
 				await guarded("status poll", pollStatus);
 				// The CLI is a second writer: re-read what it may have changed.
 				await guarded("domain list", refreshDomains);
+				await guarded("store poll", readStore);
 			}
 			if (stopping) break;
 			const worked = await guarded("request", processNext);
@@ -287,7 +315,8 @@ export function createWorker(config: WorkerConfig) {
 		processNext,
 		pollStatus,
 		refreshDomains,
-		/** The start-up steps: fail orphans, cache the domain list, poll status. */
+		readStore,
+		/** The start-up steps: fail orphans, cache the domain list, poll status, read the store. */
 		async init(): Promise<void> {
 			const orphans = await failOrphans(config.db);
 			if (orphans > 0)
@@ -296,6 +325,7 @@ export function createWorker(config: WorkerConfig) {
 				});
 			await guarded("domain list", refreshDomains);
 			await guarded("status poll", pollStatus);
+			await guarded("store poll", readStore);
 		},
 		/** init, then the loop in the background until stop(). */
 		async start(): Promise<void> {

@@ -54,6 +54,8 @@ function args(request: FleetRequest): string[] {
 						request.own_domain.domain,
 						`--host-prefix=${request.own_domain.host_prefix}`,
 					];
+		case "reset":
+			return ["reset", request.slug];
 		case "exempt":
 			return [
 				"exempt",

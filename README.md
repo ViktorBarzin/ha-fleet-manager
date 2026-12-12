@@ -10,8 +10,8 @@ It is two processes from one repo, on the default app stack (ADR-0001):
 
 | process | image | does |
 |---|---|---|
-| web app | `ghcr.io/viktorbarzin/ha-fleet-manager` (`Dockerfile`) | Authentik sign-in for the `HA Fleet Admins` group; shows status, logins and History; writes one `requests` row per button, and Site photos to `site_photos` |
-| worker | `ghcr.io/viktorbarzin/ha-fleet-manager-worker` (`Dockerfile.worker`) | claims one queued Request at a time, checks it again, runs `homelab fleet ...`; polls `homelab fleet status --json` (with the Boxes' history) and `homelab fleet domain list --json` every 10 minutes; tells Slack what changed |
+| web app | `ghcr.io/viktorbarzin/ha-fleet-manager` (`Dockerfile`) | Authentik sign-in for the `HA Fleet Admins` group; shows status, logins, Resets, the golden backup and History; writes one `requests` row per button, and Site photos to `site_photos`; serves the backup store's gauges on `/metrics` |
+| worker | `ghcr.io/viktorbarzin/ha-fleet-manager-worker` (`Dockerfile.worker`) | claims one queued Request at a time, checks it again, runs `homelab fleet ...`; polls `homelab fleet status --json` (with the Boxes' history) and `homelab fleet domain list --json` every 10 minutes; reads and prunes the backup store every 10 minutes; tells Slack what changed |
 
 The web app has no Kubernetes rights and no Vault write. It reads Vault
 `secret/ha-fleet-login/<slug>` for Show logins and
@@ -26,11 +26,12 @@ read `_recovery`, Vault's 403 shows as a message on the Site page. The worker ho
 | page | what |
 |---|---|
 | Fleet `/` | every Site from `site_status` and `planned_sites`, with the thumbnail of its photo first (a blank of the same size when it has none), its Stage (`src/lib/stages.ts`) and counts per Stage state, Service tag, Domain (and "own domain" when it does not follow the default), VPN online and last seen, last apply, Release, HA version, and the warnings "Secure Boot is off" and "Disk not encrypted"; Apply config now, Apply config to all. A click anywhere in a row opens the Site |
-| Site `/sites/<slug>` | Progress: the six steps with their times; status, Apply config now, Rotate tunnel; Photo: the Site's photo, Add photo or Replace photo (a file, or the camera on a phone) and Delete photo (below); Domain: the hostname, whether the Box follows the fleet default, and a picker that moves this Box only (below); warnings "Secure Boot is off" and "Disk not encrypted" when the last Run says so; for a Locked Box, the parts of the Boot chain that changed (PCRs from the newest `locked` event) and what to do; Blocked devices: each device the Box's guard blocks now (IP, MAC, why in plain words, until when) with an Exempt button, and the exempt addresses with Remove (below); History: the Box's events, newest first, each with its time, a note when the Box logged it before its clock was set, and a line where the Box's journal lost events; Show logins, Show Recovery key (the key of the Site's current Service tag), enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first). A Planned Site shows its domain, a Profile dropdown (its plan's profile preselected) and a Service tag box that enroll it, Delete this plan, and the Photo card |
+| Site `/sites/<slug>` | Progress: the six steps with their times; status, Apply config now, Rotate tunnel; Photo: the Site's photo, Add photo or Replace photo (a file, or the camera on a phone) and Delete photo (below); Domain: the hostname, whether the Box follows the fleet default, and a picker that moves this Box only (below); warnings "Secure Boot is off" and "Disk not encrypted" when the last Run says so; for a Locked Box, the parts of the Boot chain that changed (PCRs from the newest `locked` event) and what to do; Blocked devices: each device the Box's guard blocks now (IP, MAC, why in plain words, until when) with an Exempt button, and the exempt addresses with Remove (below); History: the Box's events, newest first, each with its time, a note when the Box logged it before its clock was set, and a line where the Box's journal lost events; Reset (below); Show logins (with the Site's backup store URL, store login and backup key), Show Recovery key (the key of the Site's current Service tag), enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first). A Planned Site shows its domain, a Profile dropdown (its plan's profile preselected) and a Service tag box that enroll it, Delete this plan, and the Photo card |
 | Enroll `/enroll` | slug, Service tag, Profile, Location, time zone, checked with the CLI's patterns (`src/lib/fleet.ts`); Profile is a dropdown of the fleet repo's profiles (below), preselected on `wyse-5070` when listed; and the Domain picker, which starts on "Fleet default"; an empty Service tag saves a Planned Site, which keeps the domain for its Enroll |
 | How it works `/how` | the six steps, who does each and how long it took on the test Box, a diagram of the parts, and what a client does so the Boxes can use their domain |
 | Connections `/connections` | the fleet default domain: where Boxes that follow the default are reached (`<host prefix><site>.<domain>`); a dropdown of the domains the fleet's Cloudflare key sees (not yet active ones listed but disabled), an optional host prefix, a preview, and Set fleet default (below) |
 | History `/history` | every Request, newest first, with its output |
+| Golden backup `/base` | the current golden backup as the worker last read it from the store: SHA-256, size, when it was made, when it was saved and by whom; "not read yet" before the worker's first read; and the `homelab fleet golden save <file>` command that replaces it |
 | USB stick `/stick` | a wizard, one question or command per screen: is the stick FAT32; if not, which computer (this browser's OS offered first, from its user agent), then find the stick and format it with a command that checks the disk is on USB (`src/lib/stick-commands.ts`); then Write to stick, which in Chrome or Edge copies the image's files onto the stick and reads them back. Other browsers get the image to download for Etcher. Under the wizard, what the Installer does at the Box: BIOS AC Recovery to Power On, POST Behavior to Continue on Warnings, and a line of at least 50 Mbit/s for the install |
 
 The header has a Light and Dark switch. The app is light unless Dark is
@@ -63,7 +64,10 @@ then, a new `history_cursor`, `history_gap` when the Box's journal no
 longer had the cursor, and `blocked`, the devices the guard blocks now.
 The worker stores the events in `box_events` (once per Site, time, kind and
 message), a `history_gap` row before the events that follow a gap, and the
-cursor in `site_status.history_cursor`. It keeps 90 days. A Box that does
+cursor in `site_status.history_cursor`. It keeps 90 days. The Box page's
+History shows each event's message, and beside it the event's `name` and
+`reason` fields when it has them (`eventDetail` in `src/lib/fleet.ts`), so
+a failed config export or an unused golden backup says why. A Box that does
 not answer keeps its blocked list from the last time it did. A CLI from
 before history prints none of these fields and prints no cursor, so the
 worker never passes it the flag; the Box page then says it has no history
@@ -75,6 +79,60 @@ device's address (an IPv6 device's /64), and Remove queues its removal.
 `status --json` does not list a Site's exempt addresses, so the Box page
 lists those of this app's own `exempt` Requests: one made with `homelab
 fleet exempt` at the devvm does not show there.
+
+## Reset, backups and the golden backup
+
+Reset on a Site page opens a dialog that needs the slug typed, then queues
+`reset`. While a `reset` Request of the Site is queued or running, another
+is refused, and the button is off. The worker leaves a queued `reset` of a
+Box that the last status poll saw offline in the queue
+(`src/worker/queue.ts`), and runs it once a poll sees the Box online,
+however long that takes. While it waits, the Site page says "Waiting for
+the Box to come online", and "Cancel the Reset" fails it. The
+Box backs Home Assistant up to the store, wipes it and provisions it again;
+each step is a Box event (`reset_started` with `by`, `reset_backup`,
+`reset_no_backup`, `reset_wiped`, `golden_skipped`, `provisioned`,
+`provision_failed`). The Site page shows the newest Reset's steps from the
+newest `reset` Request and those events (`src/lib/reset.ts`); a Reset
+started from Home Assistant has events only. Events arrive with the status
+poll, so a step shows up to 10 minutes late; the page re-reads every 30 s
+while a Reset runs. A Reset with no `provisioned` or `provision_failed`
+whose Box has been online for 90 minutes since its last step shows "No
+result reported", and the button is on again. The Box counts as online
+since the poll that last moved the Site's `changed_at`. Times are
+compared on the fleet
+manager's clock (the Request's times and each event's `received_at`), so
+a Box clock that is off changes nothing. A failed Request shows the CLI's
+last line, and "reset already running" shows as "A Reset is already
+running."
+
+Every 10 minutes, with the status poll, the worker reads the fleet backup
+store over WebDAV at `<HA_FLEET_BACKUPS_URL>/all/` with the `admin` login
+(`src/worker/store.ts`). Home Assistant writes each backup in a Site's
+folder `sites/<slug>/` as `<base>.tar` and `<base>.metadata.json`. A
+nightly backup has `extra_metadata.with_automatic_settings` true; the
+worker keeps the 7 newest per Site, whichever Home Assistant instance made
+them, and deletes the rest. A backup named `Pre-Reset ...` is deleted after
+30 days. A backup made by hand, or a `.tar` whose metadata does not
+parse, is never deleted. A `.tar` with no metadata file at all is an upload
+under way or one that was cut off (Home Assistant leaves those behind and
+its Backups page does not list them); once the store's last-modified time
+is over a day old, the worker deletes it. Backup files never change, so the worker reads each
+metadata file once and keeps it in memory; a later poll reads only new
+ones. The store's ingress allows a client 10 requests a second, so a 429
+is asked again after a second, up to 5 times. Any other failed request
+fails the read. It then writes `backup_status`: one row per Site folder
+(newest backup, bytes), `_store` (all bytes and the quota) and `_golden`
+(the current golden backup from `golden/current.json`, without its key or
+owner login; `golden` null when none is saved). A failed read writes
+nothing and deletes nothing. The web app's `/metrics` serves from it
+`ha_fleet_backup_store_bytes`, `ha_fleet_backup_store_quota_bytes`,
+`ha_fleet_backup_status_read_seconds` and
+`ha_fleet_site_backup_newest_seconds{site}`, the last for each Site in the
+fleet: its newest backup; with none, its newest `provisioned` event; with
+neither, the first status poll whose Run named a Home Assistant version
+(`site_status.ha_seen_at`), so a Box provisioned before the store, or over
+90 days ago, still has a series. A series with no value is absent.
 
 ## Site photos
 
@@ -130,14 +188,15 @@ through a shell.
 | default-domain | `homelab fleet domain default <domain> --host-prefix=P` (P may be empty) |
 | site-domain | `homelab fleet domain set <slug> <domain> --host-prefix=P`, or `homelab fleet domain set <slug> --default` |
 | exempt | `homelab fleet exempt <slug> <address>`, or with `--remove`; args `{address, action}`, action `add` or `remove` |
+| reset | `homelab fleet reset <slug>`; args `{}`. It waits in the queue while the Box is offline |
 
 The enroll command gets `--domain=D --host-prefix=P` only when the Box has
 its own domain. A row of a kind this release no longer runs (`move`,
 `use-domain`, the old connection kinds) is refused with `unknown kind`, and
 the History shows it under its stored kind. No Request carries a secret.
 
-After run, rotate, enroll, remove, default-domain and site-domain the worker
-polls status at once. Slack hears of a status poll's changes: a new last
+After run, rotate, enroll, remove, default-domain, site-domain and reset the
+worker polls status at once. Slack hears of a status poll's changes: a new last
 Run result, Release or HA version at once; a Box offline only after the
 polls have seen it offline for 1 hour (one message, "offline for 1 h 2
 min"), and then "back online after 3 h 10 min" when it returns. A shorter
@@ -201,6 +260,7 @@ Web app: the `tanstack_app` module's env contract (infra
 | `VAULT_K8S_TOKEN_FILE` | the mounted service account token | the JWT for the login |
 | `VAULT_LOGIN_PREFIX` | `ha-fleet-login` | under KV mount `secret` |
 | `VAULT_RECOVERY_PREFIX` | `ha-fleet/_recovery` | the Recovery keys, under KV mount `secret` |
+| `HA_FLEET_BACKUPS_URL` | `https://ha-fleet-backups.viktorbarzin.me` | the backup store; Show logins gives Home Assistant `<url>/sites/` |
 | `INSTALLER_PAGE_TOKEN` or `INSTALLER_PAGE_TOKEN_FILE` | none | the bearer token of `/api/installer/sites`; unset answers 404 there |
 
 Worker:
@@ -213,12 +273,15 @@ Worker:
 | `HOMELAB_SYNC_BRANCH` | unset: no sync | before each Request, `git fetch origin <branch>` and `git reset --hard origin/<branch>` in `HOMELAB_CWD`; a failed sync fails the Request and runs nothing |
 | `VAULT_ADDR` and `VAULT_ROLE` | unset: no login | a Kubernetes-auth login per CLI run (`VAULT_AUTH_PATH`, default `kubernetes`; `VAULT_K8S_TOKEN_FILE`, default the service account token); the CLI gets the token as `VAULT_TOKEN`, and the worker revokes it when the run ends |
 | `SLACK_WEBHOOK_URL` or `SLACK_WEBHOOK_URL_FILE` | unset sends nothing | Slack #alerts |
+| `HA_FLEET_BACKUPS_ADMIN_PASSWORD` or `HA_FLEET_BACKUPS_ADMIN_PASSWORD_FILE` | unset: no store read | the store's `admin` password, Vault `secret/ha-fleet-backups` `admin_password` |
+| `HA_FLEET_BACKUPS_URL` | `https://ha-fleet-backups.viktorbarzin.me` | the backup store, with no path |
+| `HA_FLEET_BACKUPS_QUOTA_BYTES` | `10737418240` | the store's quota, for `ha_fleet_backup_store_quota_bytes` |
 
 plus whatever `homelab fleet` needs: `FLEET_SSH_KEY`, `FLEET_SSH_PROXY`,
 `PRESENCE_DSN` for the presence claim of `homelab tf apply`, and
 `TF_PLUGIN_CACHE_DIR`. The CLI gets the worker's environment without the
-`DATABASE_*`, `SLACK_WEBHOOK_URL*`, `HOMELAB_BIN`, `HOMELAB_CWD` and
-`HOMELAB_SYNC_BRANCH` names. The image carries `tailscaled`
+`DATABASE_*`, `SLACK_WEBHOOK_URL*`, `HOMELAB_BIN`, `HOMELAB_CWD`,
+`HOMELAB_SYNC_BRANCH` and `HA_FLEET_BACKUPS_ADMIN_PASSWORD*` names. The image carries `tailscaled`
 for a userspace VPN node (`--tun=userspace-networking`) and `presence` with
 pymysql.
 

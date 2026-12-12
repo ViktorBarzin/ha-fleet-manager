@@ -47,6 +47,15 @@ const E2E_LOGINS = {
 	console_password: "e2e-console-password",
 	hostname: "fleet-site-1.example.com",
 };
+// sim1's logins with its backup store login and key (backup.settings-shown).
+const E2E_SIM1_LOGINS = {
+	...E2E_LOGINS,
+	installer_username: "installer-sim1",
+	hostname: "fleet-sim1.example.com",
+	backup_key: "e2e-backup-key",
+	store_username: "site-sim1-v1",
+	store_password: "e2e-store-password",
+};
 // The Recovery keys at secret/ha-fleet/_recovery/site-1, or the answer a
 // spec sets through /vault-recovery: "absent" (404) or "denied" (403, the web
 // role without its read grant).
@@ -70,6 +79,8 @@ const vault = Bun.serve({
 			return new Response("{}", { status: 403 });
 		if (pathname === "/v1/secret/data/ha-fleet-login/site-1")
 			return Response.json({ data: { data: E2E_LOGINS } });
+		if (pathname === "/v1/secret/data/ha-fleet-login/sim1")
+			return Response.json({ data: { data: E2E_SIM1_LOGINS } });
 		if (pathname === "/v1/secret/data/ha-fleet/_recovery/site-1") {
 			if (recoveryState === "denied")
 				return Response.json(
@@ -160,6 +171,7 @@ const server = Bun.spawn(
 			AUTHENTIK_APPROVER_TOKEN: mock.approverToken,
 			VAULT_ADDR: `http://127.0.0.1:${vault.port}`,
 			VAULT_K8S_TOKEN_FILE: saTokenFile,
+			HA_FLEET_BACKUPS_URL: "https://store.example.com",
 			FLEET_BOOT_URL: `http://127.0.0.1:${boot.port}`,
 			FLEET_READ_TOKEN: "e2e-read-token",
 			FLEET_PROFILES_URL: `http://127.0.0.1:${forgejo.port}/api/v1/repos/ha-fleet/fleet/contents/profiles?ref=main`,
@@ -215,16 +227,25 @@ const control = Bun.serve({
 		if (pathname === "/site") {
 			// A row as the worker writes it after a status poll.
 			const payload = body.payload as Record<string, unknown>;
+			const changedAt = (body.changed_at as string | null | undefined) ?? null;
 			await database.client`insert into site_status (slug, payload, changed_at, polled_at)
-				values (${String(payload.slug)}, ${payload}, now(), now())
-				on conflict (slug) do update set payload = excluded.payload`;
+				values (${String(payload.slug)}, ${payload}, coalesce(${changedAt}::timestamptz, now()), now())
+				on conflict (slug) do update set payload = excluded.payload, changed_at = excluded.changed_at`;
 			return Response.json({ ok: true });
 		}
 		if (pathname === "/box-events") {
 			// Box events as the worker stores them from a status poll, oldest first.
 			for (const event of body.events as Record<string, unknown>[])
 				await database.client`insert into box_events (slug, at, kind, message, clock_set, fields, received_at)
-					values (${String(body.slug)}, ${String(event.at)}, ${String(event.kind)}, ${String(event.message)}, ${Boolean(event.clock_set)}, ${{}}, now())`;
+					values (${String(body.slug)}, ${String(event.at)}, ${String(event.kind)}, ${String(event.message)}, ${Boolean(event.clock_set)}, ${(event.fields as Record<string, string> | undefined) ?? {}}, coalesce(${(event.received_at as string | undefined) ?? null}::timestamptz, now()))`;
+			return Response.json({ ok: true });
+		}
+		if (pathname === "/backup-status") {
+			// The worker's read of the backup store: one row per slug.
+			for (const row of body.rows as Record<string, unknown>[])
+				await database.client`insert into backup_status (slug, newest_at, bytes, quota_bytes, golden, read_at)
+					values (${String(row.slug)}, ${(row.newest_at as string | undefined) ?? null}, ${Number(row.bytes ?? 0)}, ${(row.quota_bytes as number | undefined) ?? null}, ${(row.golden as Record<string, string> | undefined) ?? null}, now())
+					on conflict (slug) do update set newest_at = excluded.newest_at, bytes = excluded.bytes, quota_bytes = excluded.quota_bytes, golden = excluded.golden, read_at = excluded.read_at`;
 			return Response.json({ ok: true });
 		}
 		if (pathname === "/domains") {
@@ -251,6 +272,11 @@ const control = Bun.serve({
 				});
 				await tx`select pg_notify(${app.realtimeChannel}, ${payload})`;
 			});
+			return Response.json({ ok: true });
+		}
+		if (pathname === "/fail-requests") {
+			// The worker failing every queued Request with the CLI's output.
+			await database.client`update requests set state = 'failed', output = ${String(body.output ?? "")}, finished_at = now() where state in ('queued', 'running')`;
 			return Response.json({ ok: true });
 		}
 		if (pathname === "/reset-requests") {
@@ -299,6 +325,7 @@ const control = Bun.serve({
 			await database.client`delete from domain_list`;
 			await database.client`delete from box_events`;
 			await database.client`delete from site_photos`;
+			await database.client`delete from backup_status`;
 			return Response.json({ ok: true });
 		}
 		if (pathname === "/photos") {

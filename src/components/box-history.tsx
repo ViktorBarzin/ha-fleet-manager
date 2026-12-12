@@ -8,7 +8,7 @@ import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
 
 import { Badge, ErrorNote, Section, When } from "#/components/fleet";
 import { Button } from "#/components/ui/button";
-import { type BlockedDevice, HISTORY_GAP_KIND } from "#/lib/fleet";
+import { type BlockedDevice, eventDetail, HISTORY_GAP_KIND } from "#/lib/fleet";
 import {
 	blockReason,
 	type ExemptAction,
@@ -193,6 +193,16 @@ function BlockedRow({
 	);
 }
 
+/** The reason or backup name an event carries, beside its message. */
+function EventDetail({ fields }: { fields: Record<string, string> }) {
+	const detail = eventDetail(fields);
+	return detail === null ? null : (
+		<span className="text-muted-foreground" data-testid="event-detail">
+			{detail}
+		</span>
+	);
+}
+
 /** A kind the Box wrote no message for, in words. */
 function kindWords(kind: string): string {
 	return kind.replaceAll("_", " ");
@@ -233,6 +243,7 @@ function History({
 									{clockTime(event.at)}
 								</span>
 								<span>{event.message || kindWords(event.kind)}</span>
+								<EventDetail fields={event.fields} />
 								{event.clockSet ? null : (
 									<span
 										className="text-xs text-muted-foreground"

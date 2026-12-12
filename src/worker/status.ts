@@ -182,6 +182,7 @@ export async function storeStatus(
 				historyCursor: history_cursor || (before?.historyCursor ?? null),
 				offlineSince: offline.since,
 				offlineAlerted: offline.alerted,
+				haSeenAt: before?.haSeenAt ?? (site.run?.ha_version ? now : null),
 			};
 			await tx
 				.insert(siteStatus)

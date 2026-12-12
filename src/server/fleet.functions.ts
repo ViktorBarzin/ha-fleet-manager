@@ -18,9 +18,15 @@ import {
 	SLUG_RE,
 } from "#/lib/fleet";
 import type { BootEntry } from "#/lib/stages";
+import { goldenStatus } from "./backups.server";
 import { bootEntries, enrollmentEvents } from "./boot.server";
 import { pool } from "./db.server";
-import { bootSettings, profileSettings, vaultSettings } from "./env.server";
+import {
+	backupStoreUrl,
+	bootSettings,
+	profileSettings,
+	vaultSettings,
+} from "./env.server";
 import {
 	boxHistory,
 	deletePlan,
@@ -28,6 +34,7 @@ import {
 	enqueue,
 	enqueueDefaultDomain,
 	enqueueEnroll,
+	enqueueReset,
 	enqueueSiteDomain,
 	getPlan,
 	getSite,
@@ -37,7 +44,9 @@ import {
 	listRequests,
 	listSites,
 	planView,
+	resetState,
 	savePlan,
+	withdrawReset,
 } from "./fleet.server";
 import { requireFleetAdmin, staleSignIn } from "./guard.server";
 import { revealLogins } from "./logins.server";
@@ -273,6 +282,42 @@ export const removeSite = createServerFn({ method: "POST" })
 		return queue({ kind: "remove", slug: data.slug });
 	});
 
+/**
+ * Reset a Box (reset.fleet-manager): needs the slug typed again. Queues a
+ * reset Request; one already queued or running for the Site refuses it.
+ */
+export const resetSite = createServerFn({ method: "POST" })
+	.validator(z.object({ slug, confirm: z.string() }))
+	.handler(async ({ data }) => {
+		const { who, source } = await caller();
+		if (data.confirm !== data.slug)
+			throw new Error("type the Site's slug to confirm");
+		return { id: await enqueueReset(pool.getDb(), who, data.slug, source) };
+	});
+
+/** Withdraw the Site's Reset while it waits in the queue (reset.fleet-manager). */
+export const withdrawResetRequest = createServerFn({ method: "POST" })
+	.validator(z.object({ slug }))
+	.handler(async ({ data }) => {
+		const { who, source } = await caller();
+		await withdrawReset(pool.getDb(), who, data.slug, source);
+		return { ok: true };
+	});
+
+/** The Site's newest Reset and its steps (reset.reports); null when it has none. */
+export const getResetState = createServerFn({ method: "GET" })
+	.validator(z.object({ slug }))
+	.handler(async ({ data }) => {
+		await fleetAdmin();
+		return resetState(pool.getDb(), data.slug);
+	});
+
+/** The current golden backup as the worker last read it (golden.shown). */
+export const getGolden = createServerFn({ method: "GET" }).handler(async () => {
+	await fleetAdmin();
+	return goldenStatus(pool.getDb());
+});
+
 export const enrollSite = createServerFn({ method: "POST" })
 	.validator(enrollInput)
 	.handler(async ({ data }) => {
@@ -339,7 +384,11 @@ function vaultReader(): VaultReader | null {
 	return vault.reader;
 }
 
-/** The Site's two logins with their codes. Needs a sign-in within the last 10 minutes; logged in `reveals`. */
+/**
+ * The Site's two logins with their codes, its console login, and its
+ * backup store login and key. Needs a sign-in within the last 10 minutes;
+ * logged in `reveals`.
+ */
 export const showLogins = createServerFn({ method: "POST" })
 	.validator(z.object({ slug, returnTo }))
 	.handler(async ({ data }) => {
@@ -359,6 +408,7 @@ export const showLogins = createServerFn({ method: "POST" })
 			user.username,
 			data.slug,
 			Date.now(),
+			backupStoreUrl(),
 		);
 		return shown
 			? { kind: "done" as const, ...shown }
