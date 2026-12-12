@@ -4,7 +4,9 @@
  * own patterns, runs the matching `homelab fleet` command and stores what it
  * printed. Every 10 minutes, at start and after each command that touches a
  * Box or the Site list, it polls `homelab fleet status --json` into
- * site_status and tells Slack what changed. At start, on every status poll
+ * site_status, with each Site's history cursor, stores the Boxes' new events
+ * in box_events and tells Slack what changed (a Box offline only after an
+ * hour). At start, on every status poll
  * and after each domain change it caches `homelab fleet domain list
  * --json` in domain_list.
  *
@@ -23,6 +25,7 @@ import { type CliResult, runCli } from "./cli";
 import { claimNext, failOrphans, finishRequest } from "./queue";
 import { postSlack, type SlackDeps, statusMessage } from "./slack";
 import {
+	historyCursors,
 	parseDomainListOutput,
 	parseStatusOutput,
 	storeDomainList,
@@ -53,6 +56,8 @@ export interface WorkerConfig {
 	idleMs?: number;
 	fetch?: SlackDeps["fetch"];
 	log?: Logger;
+	/** The clock a status poll is stored at; tests move it. */
+	now?: () => Date;
 }
 
 /** These touch a Box or the Site list, so the status poll follows them. */
@@ -72,6 +77,7 @@ export function createWorker(config: WorkerConfig) {
 	const statusIntervalMs = config.statusIntervalMs ?? STATUS_INTERVAL_MS;
 	const idleMs = config.idleMs ?? 2_000;
 	const slackDeps: SlackDeps = { fetch: config.fetch ?? fetch };
+	const clock = config.now ?? (() => new Date());
 
 	/** Thrown before a CLI run starts; the Request fails with this reason. */
 	class NotRun extends Error {}
@@ -115,7 +121,11 @@ export function createWorker(config: WorkerConfig) {
 
 	async function pollStatus(): Promise<void> {
 		nextPoll = Date.now() + statusIntervalMs;
-		const result = await cli(statusInvocation(config.bin), STATUS_TIMEOUT_MS);
+		const cursors = await historyCursors(config.db);
+		const result = await cli(
+			statusInvocation(config.bin, cursors),
+			STATUS_TIMEOUT_MS,
+		);
 		if (result.code !== 0) {
 			log.warning("status poll failed", {
 				code: result.code,
@@ -137,7 +147,7 @@ export function createWorker(config: WorkerConfig) {
 		const changed = await storeStatus(
 			config.db,
 			parsed.sites,
-			new Date(),
+			clock(),
 			parsed.rejected === 0,
 		);
 		for (const site of changed)

@@ -47,7 +47,7 @@ const STEPS: {
 		n: 3,
 		title: "Booted from the stick",
 		who: "Installer",
-		what: "Sets the BIOS from the sheet, plugs in the USB stick, network cable, RS485 adapter and power, and turns the Box on.",
+		what: "Sets the BIOS as the USB stick page says, plugs in the USB stick, network cable, RS485 adapter and power, and turns the Box on. The install needs a line of 50 Mbit/s.",
 		time: "when the Installer is on site",
 		shows: "Waiting for the Box to boot from the stick",
 	},

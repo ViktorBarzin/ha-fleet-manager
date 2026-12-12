@@ -13,6 +13,7 @@ import {
 	domainChoice,
 	enrollInput,
 	type FleetRequest,
+	parseRequest,
 	planInput,
 	SLUG_RE,
 } from "#/lib/fleet";
@@ -21,6 +22,7 @@ import { bootEntries, enrollmentEvents } from "./boot.server";
 import { pool } from "./db.server";
 import { bootSettings, profileSettings, vaultSettings } from "./env.server";
 import {
+	boxHistory,
 	deletePlan,
 	type EnrollState,
 	enqueue,
@@ -138,6 +140,36 @@ export const getSitePage = createServerFn({ method: "GET" })
 			enroll: enrolls.get(data.slug) ?? null,
 			history,
 		};
+	});
+
+/** The Box's history, the devices its guard blocks now, and its exempt addresses. */
+export const getBoxHistory = createServerFn({ method: "GET" })
+	.validator(z.object({ slug }))
+	.handler(async ({ data }) => {
+		await fleetAdmin();
+		return boxHistory(pool.getDb(), data.slug, new Date());
+	});
+
+/**
+ * Exempt an address from the Box's guard, or end the exemption: queues an
+ * exempt Request. The address is an IPv4 address or an IPv6 /64.
+ */
+export const exemptDevice = createServerFn({ method: "POST" })
+	.validator(
+		z.object({
+			slug,
+			address: z.string().max(64),
+			action: z.enum(["add", "remove"]),
+		}),
+	)
+	.handler(async ({ data }) => {
+		const { who, source } = await caller();
+		const parsed = parseRequest("exempt", data.slug, {
+			address: data.address,
+			action: data.action,
+		});
+		if (!parsed.ok) throw new Error(parsed.reason);
+		return { id: await enqueue(pool.getDb(), who, parsed.request, source) };
 	});
 
 /** The Site's boot entry and its latest Enrollment's events, by its Service tag. */

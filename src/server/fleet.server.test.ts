@@ -12,6 +12,7 @@ import { eq } from "drizzle-orm";
 
 import type { DomainList, SiteStatus } from "#/lib/fleet";
 import {
+	boxEvents,
 	domainList,
 	plannedSites,
 	requests,
@@ -20,6 +21,7 @@ import {
 } from "#/server/db/schema.server";
 import { adminUrl, testDb } from "#/test/db";
 import {
+	boxHistory,
 	deletePlan,
 	enqueue,
 	enqueueDefaultDomain,
@@ -51,6 +53,7 @@ beforeEach(async () => {
 	await t.db.delete(siteStatus);
 	await t.db.delete(plannedSites);
 	await t.db.delete(domainList);
+	await t.db.delete(boxEvents);
 });
 
 function site(slug: string): SiteStatus {
@@ -390,5 +393,91 @@ describe.skipIf(!adminUrl)("the domains", () => {
 		expect(
 			(await t.db.select().from(requests)).map((r) => r.requestedBy).sort(),
 		).toEqual(["anna", "boris"]);
+	});
+});
+
+describe.skipIf(!adminUrl)("a Box's history", () => {
+	const now = new Date("2026-12-12T10:00:00Z");
+	const block = {
+		ip: "192.168.1.66",
+		mac: "aa:bb:cc:dd:ee:ff",
+		tier: "strict" as const,
+		port: 22,
+		until: "2026-12-12T10:30:00Z",
+	};
+
+	test("events newest first, the blocks still in force, and the exempt addresses from the Requests", async () => {
+		await t.db.insert(siteStatus).values({
+			slug: "site-1",
+			payload: {
+				...site("site-1"),
+				online: true,
+				blocked: [
+					block,
+					{ ...block, ip: "192.168.1.67", until: "2026-12-12T09:59:00Z" },
+				],
+			},
+			changedAt: now,
+			polledAt: now,
+		});
+		const event = {
+			slug: "site-1",
+			kind: "cable_out",
+			message: "The network cable was pulled out.",
+			clockSet: true,
+			receivedAt: now,
+		};
+		await t.db.insert(boxEvents).values([
+			{ ...event, at: new Date("2026-12-12T08:00:00Z") },
+			{
+				...event,
+				at: new Date("2026-12-12T08:05:00Z"),
+				kind: "cable_in",
+				message: "The network cable is back in.",
+				clockSet: false,
+			},
+			{ ...event, slug: "site-2", at: new Date("2026-12-12T08:06:00Z") },
+		]);
+		const exempt = (address: string, action: "add" | "remove") =>
+			enqueue(t.db, "anna", {
+				kind: "exempt",
+				slug: "site-1",
+				address,
+				action,
+			});
+		await exempt("192.168.1.50", "add");
+		await exempt("192.168.1.51", "add");
+		await t.db.update(requests).set({ state: "done" });
+		await exempt("192.168.1.51", "remove");
+
+		const view = await boxHistory(t.db, "site-1", now);
+		expect(view.events.map((e) => [e.kind, e.clockSet])).toEqual([
+			["cable_in", false],
+			["cable_out", true],
+		]);
+		expect(view.events[0]?.at).toBe("2026-12-12T08:05:00.000Z");
+		expect(view.blocked).toEqual([block]);
+		expect(view.online).toBe(true);
+		expect(view.exempt).toEqual([
+			{ address: "192.168.1.50", state: "exempt" },
+			{ address: "192.168.1.51", state: "removing" },
+		]);
+	});
+
+	test("a Box whose CLI reports no blocked devices has null, and a Site with no status has nothing", async () => {
+		await t.db.insert(siteStatus).values({
+			slug: "site-1",
+			payload: site("site-1"),
+			changedAt: now,
+			polledAt: now,
+		});
+		expect((await boxHistory(t.db, "site-1", now)).blocked).toBeNull();
+		expect(await boxHistory(t.db, "site-9", now)).toEqual({
+			events: [],
+			blocked: null,
+			online: null,
+			polledAt: null,
+			exempt: [],
+		});
 	});
 });

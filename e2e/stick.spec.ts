@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 import { app } from "../src/app.config";
-import { addUser, call, collectErrors, signedInPage } from "./fixtures";
+import { addUser, call, collectErrors, shot, signedInPage } from "./fixtures";
 
 let who = "";
 test.beforeEach(async () => {
@@ -136,4 +136,19 @@ test("a browser that cannot write gets the image to download instead", async ({
 	);
 	expect(response.status()).toBe(200);
 	expect((await response.body()).length).toBe(3_096_576);
+});
+
+test("the page lists what the Installer sets in the BIOS, and the line the install needs", async ({
+	browser,
+}) => {
+	const page = await signedInPage(browser, who, "/stick");
+	const errors = collectErrors(page);
+	const steps = page.getByTestId("install-steps");
+	await expect(steps).toContainText("AC Recovery");
+	await expect(steps).toContainText("Power On");
+	await expect(steps).toContainText("POST Behavior");
+	await expect(steps).toContainText("Continue on Warnings");
+	await expect(steps).toContainText("50 Mbit/s");
+	await shot(page, "stick-install-steps");
+	expect(errors).toEqual([]);
 });

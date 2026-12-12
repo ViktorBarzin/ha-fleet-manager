@@ -220,6 +220,13 @@ const control = Bun.serve({
 				on conflict (slug) do update set payload = excluded.payload`;
 			return Response.json({ ok: true });
 		}
+		if (pathname === "/box-events") {
+			// Box events as the worker stores them from a status poll, oldest first.
+			for (const event of body.events as Record<string, unknown>[])
+				await database.client`insert into box_events (slug, at, kind, message, clock_set, fields, received_at)
+					values (${String(body.slug)}, ${String(event.at)}, ${String(event.kind)}, ${String(event.message)}, ${Boolean(event.clock_set)}, ${{}}, now())`;
+			return Response.json({ ok: true });
+		}
 		if (pathname === "/domains") {
 			// The worker storing `domain list --json`, and telling the pages.
 			await database.client.begin(async (tx) => {
@@ -229,6 +236,18 @@ const control = Bun.serve({
 				const payload = JSON.stringify({
 					to: null,
 					event: { type: "invalidate", keys: [["domains"]], source: null },
+				});
+				await tx`select pg_notify(${app.realtimeChannel}, ${payload})`;
+			});
+			return Response.json({ ok: true });
+		}
+		if (pathname === "/finish-requests") {
+			// The worker running every queued Request, and telling the pages.
+			await database.client.begin(async (tx) => {
+				await tx`update requests set state = 'done', finished_at = now() where state in ('queued', 'running')`;
+				const payload = JSON.stringify({
+					to: null,
+					event: { type: "invalidate", keys: [["requests"]], source: null },
 				});
 				await tx`select pg_notify(${app.realtimeChannel}, ${payload})`;
 			});
@@ -278,6 +297,7 @@ const control = Bun.serve({
 			await database.client`delete from site_status`;
 			await database.client`delete from reveals`;
 			await database.client`delete from domain_list`;
+			await database.client`delete from box_events`;
 			return Response.json({ ok: true });
 		}
 		if (pathname === "/reveals") {

@@ -6,15 +6,23 @@ import {
 	expect,
 	test,
 } from "bun:test";
+import { eq } from "drizzle-orm";
 
-import type { CloudflareDomain, FleetDefault, SiteStatus } from "#/lib/fleet";
+import type {
+	BoxEvent,
+	CloudflareDomain,
+	FleetDefault,
+	SiteStatus,
+} from "#/lib/fleet";
 import {
+	boxEvents,
 	domainList,
 	plannedSites,
 	siteStatus,
 } from "#/server/db/schema.server";
 import { adminUrl, testDb } from "#/test/db";
 import {
+	historyCursors,
 	parseDomainListOutput,
 	parseStatusOutput,
 	storeDomainList,
@@ -164,6 +172,7 @@ beforeEach(async () => {
 	await t.db.delete(siteStatus);
 	await t.db.delete(plannedSites);
 	await t.db.delete(domainList);
+	await t.db.delete(boxEvents);
 });
 
 describe.skipIf(!adminUrl)("storeStatus", () => {
@@ -175,7 +184,15 @@ describe.skipIf(!adminUrl)("storeStatus", () => {
 		expect(changes).toEqual([]);
 		const rows = await t.db.select().from(siteStatus);
 		expect(rows).toEqual([
-			{ slug: "site-1", payload: site("site-1"), changedAt: t0, polledAt: t0 },
+			{
+				slug: "site-1",
+				payload: site("site-1"),
+				changedAt: t0,
+				polledAt: t0,
+				historyCursor: null,
+				offlineSince: null,
+				offlineAlerted: false,
+			},
 		]);
 	});
 
@@ -217,19 +234,37 @@ describe.skipIf(!adminUrl)("storeStatus", () => {
 		expect(rows.map((r) => r.slug)).toEqual(["site-2"]);
 	});
 
-	test("an offline Box keeps its last Run and reports only that it went offline", async () => {
+	test("an offline Box keeps its last Run; Slack hears once after an hour, and when it is back", async () => {
 		await storeStatus(t.db, [site("site-1")], t0, true);
 		const offline = site("site-1", {
 			online: false,
 			run: null,
 			error: "offline on the VPN",
 		});
-		const changes = await storeStatus(t.db, [offline], t1, true);
-		expect(changes).toEqual([
-			{ slug: "site-1", changes: ["online -> offline"] },
-		]);
+		const at = (minutes: number) => new Date(t1.getTime() + minutes * 60_000);
+		expect(await storeStatus(t.db, [offline], t1, true)).toEqual([]);
 		const [row] = await t.db.select().from(siteStatus);
 		expect(row?.payload).toEqual({ ...offline, run: site("site-1").run });
+		expect(row?.offlineSince).toEqual(t1);
+		// The online state still moves changed_at.
+		expect(row?.changedAt).toEqual(t1);
+		expect(await storeStatus(t.db, [offline], at(50), true)).toEqual([]);
+		expect(await storeStatus(t.db, [offline], at(61), true)).toEqual([
+			{ slug: "site-1", changes: ["offline for 1 h 1 min"] },
+		]);
+		expect(await storeStatus(t.db, [offline], at(71), true)).toEqual([]);
+		expect(await storeStatus(t.db, [site("site-1")], at(95), true)).toEqual([
+			{ slug: "site-1", changes: ["back online after 1 h 35 min"] },
+		]);
+		const [back] = await t.db.select().from(siteStatus);
+		expect([back?.offlineSince, back?.offlineAlerted]).toEqual([null, false]);
+	});
+
+	test("a Box offline for less than an hour tells Slack nothing", async () => {
+		await storeStatus(t.db, [site("site-1")], t0, true);
+		const offline = site("site-1", { online: false, run: null });
+		expect(await storeStatus(t.db, [offline], t1, true)).toEqual([]);
+		expect(await storeStatus(t.db, [site("site-1")], t1, true)).toEqual([]);
 	});
 
 	test("a Site gone from a complete answer is dropped; from a partial one it stays", async () => {
@@ -259,5 +294,162 @@ describe.skipIf(!adminUrl)("storeDomainList", () => {
 		expect(await t.db.select().from(domainList)).toEqual([
 			{ id: 1, payload: next, refreshedAt: t1 },
 		]);
+	});
+});
+
+function event(over: Partial<BoxEvent> = {}): BoxEvent {
+	return {
+		at: "2026-12-09T09:30:00.000Z",
+		kind: "cable_out",
+		message: "The network cable was pulled out.",
+		clock_set: true,
+		fields: {},
+		...over,
+	};
+}
+
+describe.skipIf(!adminUrl)("storeStatus and the Box history", () => {
+	const t0 = new Date("2026-12-09T10:00:00Z");
+	const t1 = new Date("2026-12-09T10:10:00Z");
+
+	async function stored() {
+		return (await t.db.select().from(boxEvents).orderBy(boxEvents.id)).map(
+			(r) => [r.slug, r.kind, r.message, r.at.toISOString(), r.clockSet],
+		);
+	}
+
+	test("stores new events in the Box's order, once each, and the cursor", async () => {
+		const out = event();
+		const back = event({
+			at: "2026-12-09T09:35:00.000Z",
+			kind: "cable_in",
+			message: "The network cable is back in.",
+			fields: { seconds: "300" },
+		});
+		await storeStatus(
+			t.db,
+			[{ ...site("site-1"), events: [out, back], history_cursor: "s=1;i=2" }],
+			t0,
+			true,
+		);
+		// The same events again (a re-read) are stored once.
+		await storeStatus(
+			t.db,
+			[{ ...site("site-1"), events: [back], history_cursor: "s=1;i=3" }],
+			t1,
+			true,
+		);
+		expect(await stored()).toEqual([
+			["site-1", "cable_out", out.message, out.at, true],
+			["site-1", "cable_in", back.message, back.at, true],
+		]);
+		const [row] = await t.db.select().from(siteStatus);
+		expect(row?.historyCursor).toBe("s=1;i=3");
+		// The payload carries the status only.
+		expect(row?.payload).toEqual(site("site-1"));
+		const [first] = await t.db.select().from(boxEvents).orderBy(boxEvents.id);
+		expect(first?.receivedAt).toEqual(t0);
+		expect(await historyCursors(t.db)).toEqual([["site-1", "s=1;i=3"]]);
+	});
+
+	test("a poll without a cursor keeps the one stored; an older CLI passes none at all", async () => {
+		await storeStatus(t.db, [site("site-2")], t0, true);
+		expect(await historyCursors(t.db)).toEqual([]);
+		await storeStatus(
+			t.db,
+			[{ ...site("site-1"), history_cursor: "s=1;i=2" }, site("site-2")],
+			t0,
+			true,
+		);
+		await storeStatus(
+			t.db,
+			[{ ...site("site-1"), history_cursor: "" }, site("site-2")],
+			t1,
+			true,
+		);
+		await storeStatus(
+			t.db,
+			[{ ...site("site-1"), history_cursor: null }, site("site-2")],
+			t1,
+			true,
+		);
+		expect(await historyCursors(t.db)).toEqual([["site-1", "s=1;i=2"]]);
+	});
+
+	test("a gap is a row before the events that follow it", async () => {
+		await storeStatus(
+			t.db,
+			[{ ...site("site-1"), events: [event()], history_gap: true }],
+			t0,
+			true,
+		);
+		const rows = await stored();
+		expect(rows.map((r) => r[1])).toEqual(["history_gap", "cable_out"]);
+		expect(rows[0]?.[3]).toBe(t0.toISOString());
+	});
+
+	test("an event logged before the clock was set keeps that note", async () => {
+		await storeStatus(
+			t.db,
+			[{ ...site("site-1"), events: [event({ clock_set: false })] }],
+			t0,
+			true,
+		);
+		expect((await stored())[0]?.[4]).toBe(false);
+	});
+
+	test("keeps 90 days of events, and drops the events of a Site that left the fleet", async () => {
+		const old = event({ at: "2026-09-01T00:00:00.000Z", message: "old" });
+		await storeStatus(
+			t.db,
+			[
+				{ ...site("site-1"), events: [old, event()] },
+				{ ...site("site-2"), events: [event()] },
+			],
+			t0,
+			true,
+		);
+		expect((await stored()).map((r) => [r[0], r[2]])).toEqual([
+			["site-1", event().message],
+			["site-2", event().message],
+		]);
+		// One stored 91 days ago goes on the next poll.
+		await t.db
+			.update(boxEvents)
+			.set({ receivedAt: new Date(t1.getTime() - 91 * 86_400_000) })
+			.where(eq(boxEvents.slug, "site-2"));
+		await storeStatus(t.db, [site("site-1"), site("site-2")], t1, false);
+		expect((await stored()).map((r) => r[0])).toEqual(["site-1"]);
+		await storeStatus(
+			t.db,
+			[{ ...site("site-2"), events: [event()] }],
+			t1,
+			true,
+		);
+		expect((await stored()).map((r) => r[0])).toEqual(["site-2"]);
+	});
+
+	test("the blocked devices of a Box that answered replace the stored ones; one that did not keeps them", async () => {
+		const blocked = [
+			{
+				ip: "192.168.1.66",
+				mac: "aa:bb:cc:dd:ee:ff",
+				tier: "scan" as const,
+				port: null,
+				until: "2026-12-09T10:20:00Z",
+			},
+		];
+		await storeStatus(t.db, [site("site-1", { blocked })], t0, true);
+		await storeStatus(
+			t.db,
+			[site("site-1", { online: false, run: null, blocked: [] })],
+			t1,
+			true,
+		);
+		const [kept] = await t.db.select().from(siteStatus);
+		expect(kept?.payload.blocked).toEqual(blocked);
+		await storeStatus(t.db, [site("site-1", { blocked: [] })], t1, true);
+		const [now] = await t.db.select().from(siteStatus);
+		expect(now?.payload.blocked).toEqual([]);
 	});
 });

@@ -118,6 +118,26 @@ describe("invocationFor", () => {
 			{ kind: "site-domain", slug: "site-1", own_domain: null },
 			["fleet", "domain", "set", "site-1", "--default"],
 		],
+		[
+			"exempt an address",
+			{
+				kind: "exempt",
+				slug: "site-1",
+				address: "192.168.1.50",
+				action: "add",
+			},
+			["fleet", "exempt", "site-1", "192.168.1.50"],
+		],
+		[
+			"end an exemption",
+			{
+				kind: "exempt",
+				slug: "site-1",
+				address: "fd00:1::/64",
+				action: "remove",
+			},
+			["fleet", "exempt", "site-1", "fd00:1::/64", "--remove"],
+		],
 	];
 
 	test.each(cases)("%s", (_name, request, args) => {
@@ -128,8 +148,29 @@ describe("invocationFor", () => {
 	});
 });
 
+test("status passes each stored history cursor, one flag per Site", () => {
+	expect(
+		statusInvocation(BIN, [
+			["site-1", "s=1;i=2"],
+			["site-2", "s=3;i=4"],
+		]),
+	).toEqual({
+		argv: [
+			BIN,
+			"fleet",
+			"status",
+			"--json",
+			"--history-cursor",
+			"site-1=s=1;i=2",
+			"--history-cursor",
+			"site-2=s=3;i=4",
+		],
+		stdin: null,
+	});
+});
+
 test("the status and domain list calls ask for JSON", () => {
-	expect(statusInvocation(BIN)).toEqual({
+	expect(statusInvocation(BIN, [])).toEqual({
 		argv: [BIN, "fleet", "status", "--json"],
 		stdin: null,
 	});

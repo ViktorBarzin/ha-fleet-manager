@@ -7,6 +7,7 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 
 import { ownDomainRefusal } from "#/lib/domains";
 import {
+	type BlockedDevice,
 	type DomainChoice,
 	type DomainList,
 	type EnrollInput,
@@ -17,8 +18,15 @@ import {
 	requestColumns,
 	type SiteStatus,
 } from "#/lib/fleet";
+import {
+	type ExemptAction,
+	type ExemptEntry,
+	type ExemptRequest,
+	exemptList,
+} from "#/lib/guard";
 import { fleetKeys } from "#/lib/query-keys";
 import {
+	boxEvents,
 	domainList,
 	plannedSites,
 	requests,
@@ -374,4 +382,83 @@ export async function listRequests(
 			finishedAt: row.finishedAt?.toISOString() ?? null,
 		};
 	});
+}
+
+/** One event of a Box's history, for the Box page. */
+export interface BoxEventView {
+	id: number;
+	at: string;
+	/** A Box event kind, or `history_gap` where the Box's journal lost events. */
+	kind: string;
+	message: string;
+	/** False: logged before the Box's clock was set, so `at` may be wrong. */
+	clockSet: boolean;
+	fields: Record<string, string>;
+}
+
+export interface BoxHistoryView {
+	/** Newest first, at most 200. */
+	events: BoxEventView[];
+	/** The blocks still in force; null when no poll has read them (an older CLI or Box). */
+	blocked: BlockedDevice[] | null;
+	online: boolean | null;
+	/** When the worker last polled the Box; the blocked list is as of then. */
+	polledAt: string | null;
+	/** From this app's exempt Requests; one made with the CLI is not here. */
+	exempt: ExemptEntry[];
+}
+
+const HISTORY_SHOWN = 200;
+
+/** A Box's history, its blocked devices and the addresses exempt from its guard. */
+export async function boxHistory(
+	db: Db,
+	slug: string,
+	now: Date,
+): Promise<BoxHistoryView> {
+	const [site, events, exempts] = await Promise.all([
+		getSite(db, slug),
+		db
+			.select()
+			.from(boxEvents)
+			.where(eq(boxEvents.slug, slug))
+			.orderBy(desc(boxEvents.id))
+			.limit(HISTORY_SHOWN),
+		db
+			.select({ args: requests.args, state: requests.state })
+			.from(requests)
+			.where(and(eq(requests.kind, "exempt"), eq(requests.slug, slug)))
+			.orderBy(asc(requests.id)),
+	]);
+	const blocked = site?.status.blocked ?? null;
+	return {
+		events: events.map((row) => ({
+			id: row.id,
+			at: row.at.toISOString(),
+			kind: row.kind,
+			message: row.message,
+			clockSet: row.clockSet,
+			fields: row.fields,
+		})),
+		blocked:
+			blocked === null
+				? null
+				: blocked.filter((device) => Date.parse(device.until) > now.getTime()),
+		online: site?.status.online ?? null,
+		polledAt: site?.polledAt ?? null,
+		exempt: exemptList(
+			exempts.flatMap((row): ExemptRequest[] => {
+				const { address, action } = row.args;
+				if (address === undefined || (action !== "add" && action !== "remove"))
+					return [];
+				return [
+					{
+						address,
+						action: action satisfies ExemptAction,
+						state: row.state as RequestState,
+					},
+				];
+			}),
+		),
+	};
 }

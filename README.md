@@ -11,7 +11,7 @@ It is two processes from one repo, on the default app stack (ADR-0001):
 | process | image | does |
 |---|---|---|
 | web app | `ghcr.io/viktorbarzin/ha-fleet-manager` (`Dockerfile`) | Authentik sign-in for the `HA Fleet Admins` group; shows status, logins and History; writes one `requests` row per button |
-| worker | `ghcr.io/viktorbarzin/ha-fleet-manager-worker` (`Dockerfile.worker`) | claims one queued Request at a time, checks it again, runs `homelab fleet ...`; polls `homelab fleet status --json` and `homelab fleet domain list --json` every 10 minutes; tells Slack what changed |
+| worker | `ghcr.io/viktorbarzin/ha-fleet-manager-worker` (`Dockerfile.worker`) | claims one queued Request at a time, checks it again, runs `homelab fleet ...`; polls `homelab fleet status --json` (with the Boxes' history) and `homelab fleet domain list --json` every 10 minutes; tells Slack what changed |
 
 The web app has no Kubernetes rights and no Vault write. It reads Vault
 `secret/ha-fleet-login/<slug>` for Show logins and
@@ -26,12 +26,12 @@ read `_recovery`, Vault's 403 shows as a message on the Site page. The worker ho
 | page | what |
 |---|---|
 | Fleet `/` | every Site from `site_status` and `planned_sites`, with its Stage (`src/lib/stages.ts`) and counts per Stage state, Service tag, Domain (and "own domain" when it does not follow the default), VPN online and last seen, last apply, Release, HA version, and the warnings "Secure Boot is off" and "Disk not encrypted"; Apply config now, Apply config to all. A click anywhere in a row opens the Site |
-| Site `/sites/<slug>` | Progress: the six steps with their times; status, Apply config now, Rotate tunnel; Domain: the hostname, whether the Box follows the fleet default, and a picker that moves this Box only (below); warnings "Secure Boot is off" and "Disk not encrypted" when the last Run says so; for a Locked Box, the parts of the Boot chain that changed (PCRs from the newest `locked` event) and what to do; Show logins, Show Recovery key (the key of the Site's current Service tag), enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first). A Planned Site shows its domain, a Profile dropdown (its plan's profile preselected) and a Service tag box that enroll it, and Delete this plan |
+| Site `/sites/<slug>` | Progress: the six steps with their times; status, Apply config now, Rotate tunnel; Domain: the hostname, whether the Box follows the fleet default, and a picker that moves this Box only (below); warnings "Secure Boot is off" and "Disk not encrypted" when the last Run says so; for a Locked Box, the parts of the Boot chain that changed (PCRs from the newest `locked` event) and what to do; Blocked devices: each device the Box's guard blocks now (IP, MAC, why in plain words, until when) with an Exempt button, and the exempt addresses with Remove (below); History: the Box's events, newest first, each with its time, a note when the Box logged it before its clock was set, and a line where the Box's journal lost events; Show logins, Show Recovery key (the key of the Site's current Service tag), enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first). A Planned Site shows its domain, a Profile dropdown (its plan's profile preselected) and a Service tag box that enroll it, and Delete this plan |
 | Enroll `/enroll` | slug, Service tag, Profile, Location, time zone, checked with the CLI's patterns (`src/lib/fleet.ts`); Profile is a dropdown of the fleet repo's profiles (below), preselected on `wyse-5070` when listed; and the Domain picker, which starts on "Fleet default"; an empty Service tag saves a Planned Site, which keeps the domain for its Enroll |
 | How it works `/how` | the six steps, who does each and how long it took on the test Box, a diagram of the parts, and what a client does so the Boxes can use their domain |
 | Connections `/connections` | the fleet default domain: where Boxes that follow the default are reached (`<host prefix><site>.<domain>`); a dropdown of the domains the fleet's Cloudflare key sees (not yet active ones listed but disabled), an optional host prefix, a preview, and Set fleet default (below) |
 | History `/history` | every Request, newest first, with its output |
-| USB stick `/stick` | a wizard, one question or command per screen: is the stick FAT32; if not, which computer (this browser's OS offered first, from its user agent), then find the stick and format it with a command that checks the disk is on USB (`src/lib/stick-commands.ts`); then Write to stick, which in Chrome or Edge copies the image's files onto the stick and reads them back. Other browsers get the image to download for Etcher |
+| USB stick `/stick` | a wizard, one question or command per screen: is the stick FAT32; if not, which computer (this browser's OS offered first, from its user agent), then find the stick and format it with a command that checks the disk is on USB (`src/lib/stick-commands.ts`); then Write to stick, which in Chrome or Edge copies the image's files onto the stick and reads them back. Other browsers get the image to download for Etcher. Under the wizard, what the Installer does at the Box: BIOS AC Recovery to Power On, POST Behavior to Continue on Warnings, and a line of at least 50 Mbit/s for the install |
 
 The header has a Light and Dark switch. The app is light unless Dark is
 picked; the choice is kept per browser (`src/lib/theme.ts`), and a head
@@ -52,6 +52,29 @@ the unit test fails until both match. Browsers cannot write a raw image to a
 USB stick, so the page writes the image's files instead (`stickFiles` reads
 the FAT12 image) through the File System Access API. A UEFI firmware boots
 `\EFI\BOOT\BOOTX64.EFI` from the FAT32 stick the same as from the image.
+
+## A Box's history and its guard
+
+Each Box logs events to its journal: a power cut, a crash, a moved cable, a
+lost or slow line, an HA restart, a device its guard blocked. The status
+poll passes `--history-cursor <slug>=<cursor>` for each Site whose cursor
+the worker holds, and each row of `status --json` brings the events since
+then, a new `history_cursor`, `history_gap` when the Box's journal no
+longer had the cursor, and `blocked`, the devices the guard blocks now.
+The worker stores the events in `box_events` (once per Site, time, kind and
+message), a `history_gap` row before the events that follow a gap, and the
+cursor in `site_status.history_cursor`. It keeps 90 days. A Box that does
+not answer keeps its blocked list from the last time it did. A CLI from
+before history prints none of these fields and prints no cursor, so the
+worker never passes it the flag; the Box page then says it has no history
+yet.
+
+An exempt address is an IPv4 address or an IPv6 /64 (`src/lib/guard.ts`);
+the guard never blocks it. The Exempt button queues `exempt` for the
+device's address (an IPv6 device's /64), and Remove queues its removal.
+`status --json` does not list a Site's exempt addresses, so the Box page
+lists those of this app's own `exempt` Requests: one made with `homelab
+fleet exempt` at the devvm does not show there.
 
 ## The Installer page's API
 
@@ -90,6 +113,7 @@ through a shell.
 | rotate | `homelab fleet tunnel rotate <slug>` |
 | default-domain | `homelab fleet domain default <domain> --host-prefix=P` (P may be empty) |
 | site-domain | `homelab fleet domain set <slug> <domain> --host-prefix=P`, or `homelab fleet domain set <slug> --default` |
+| exempt | `homelab fleet exempt <slug> <address>`, or with `--remove`; args `{address, action}`, action `add` or `remove` |
 
 The enroll command gets `--domain=D --host-prefix=P` only when the Box has
 its own domain. A row of a kind this release no longer runs (`move`,
@@ -97,7 +121,11 @@ its own domain. A row of a kind this release no longer runs (`move`,
 the History shows it under its stored kind. No Request carries a secret.
 
 After run, rotate, enroll, remove, default-domain and site-domain the worker
-polls status at once. After default-domain and site-domain, at start and on
+polls status at once. Slack hears of a status poll's changes: a new last
+Run result, Release or HA version at once; a Box offline only after the
+polls have seen it offline for 1 hour (one message, "offline for 1 h 2
+min"), and then "back online after 3 h 10 min" when it returns. A shorter
+drop tells Slack nothing, and a Box never on the VPN yet has no clock. After default-domain and site-domain, at start and on
 every status poll it refreshes the cached `domain list --json` (one row in
 `domain_list`), so a change made with the CLI or in Cloudflare shows within
 one poll. A failed or garbled read keeps the list stored before; before the

@@ -20,6 +20,32 @@ function StickPage() {
 
 			<StickWizard />
 
+			<section
+				className="flex max-w-2xl flex-col gap-2 rounded-lg border p-4 text-sm"
+				data-testid="install-steps"
+			>
+				<h3 className="text-base font-semibold">At the Box, before it boots</h3>
+				<p className="text-muted-foreground">
+					The Installer sets two BIOS options on the Dell Wyse 5070 (F2 at the
+					Dell logo), so the Box starts by itself after a power cut:
+				</p>
+				<ol className="list-decimal pl-5">
+					<li>
+						Power Management, <strong>AC Recovery</strong>: set it to{" "}
+						<strong>Power On</strong>.
+					</li>
+					<li>
+						POST Behavior, <strong>Warnings and Errors</strong>: set it to{" "}
+						<strong>Continue on Warnings</strong>.
+					</li>
+				</ol>
+				<p>
+					During the install the Box needs a line of at least{" "}
+					<strong>50 Mbit/s</strong>. Ask the Site for it before the visit.
+					After the install, 10 Mbit/s down and 2 Mbit/s up is enough.
+				</p>
+			</section>
+
 			<details className="max-w-2xl text-sm">
 				<summary className="cursor-pointer text-muted-foreground">
 					What is on the stick

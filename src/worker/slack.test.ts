@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
 
 import type { SiteStatus } from "#/lib/fleet";
-import { escapeSlack, postSlack, statusChanges, statusMessage } from "./slack";
+import {
+	escapeSlack,
+	OFFLINE_ALERT_MS,
+	offlineStep,
+	postSlack,
+	statusChanges,
+	statusMessage,
+} from "./slack";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -47,7 +54,7 @@ describe("statusChanges", () => {
 		expect(statusChanges(site(), next)).toEqual([]);
 	});
 
-	test("names each change: result, Release, online and HA version", () => {
+	test("names each change: result, Release and HA version; going offline is offlineStep's", () => {
 		const next = site({
 			online: false,
 			run: {
@@ -61,7 +68,6 @@ describe("statusChanges", () => {
 		expect(statusChanges(site(), next)).toEqual([
 			"last Run ok -> failed",
 			"Release aaaaaaa -> bbbbbbb",
-			"online -> offline",
 			"HA 2026.12.1 -> 2026.12.2",
 		]);
 	});
@@ -72,6 +78,70 @@ describe("statusChanges", () => {
 			"Release none -> aaaaaaa",
 			"HA none -> 2026.12.1",
 		]);
+	});
+});
+
+describe("offlineStep", () => {
+	const t0 = new Date("2026-12-12T10:00:00Z");
+	const at = (minutes: number) => new Date(t0.getTime() + minutes * 60_000);
+	const offline = site({ online: false });
+
+	test("going offline starts the clock and says nothing", () => {
+		expect(offlineStep({ since: null, alerted: false }, offline, t0)).toEqual({
+			since: t0,
+			alerted: false,
+			change: null,
+		});
+	});
+
+	test("under an hour offline says nothing", () => {
+		expect(offlineStep({ since: t0, alerted: false }, offline, at(59))).toEqual(
+			{ since: t0, alerted: false, change: null },
+		);
+	});
+
+	test("an hour offline says so once", () => {
+		expect(OFFLINE_ALERT_MS).toBe(3_600_000);
+		expect(offlineStep({ since: t0, alerted: false }, offline, at(61))).toEqual(
+			{ since: t0, alerted: true, change: "offline for 1 h 1 min" },
+		);
+		expect(offlineStep({ since: t0, alerted: true }, offline, at(71))).toEqual({
+			since: t0,
+			alerted: true,
+			change: null,
+		});
+	});
+
+	test("back after an alert says how long it was gone, and resets", () => {
+		expect(offlineStep({ since: t0, alerted: true }, site(), at(130))).toEqual({
+			since: null,
+			alerted: false,
+			change: "back online after 2 h 10 min",
+		});
+	});
+
+	test("back within the hour says nothing", () => {
+		expect(offlineStep({ since: t0, alerted: false }, site(), at(40))).toEqual({
+			since: null,
+			alerted: false,
+			change: null,
+		});
+	});
+
+	test("first sight offline starts the clock if the Box was ever on the VPN", () => {
+		expect(offlineStep(null, offline, t0)).toEqual({
+			since: t0,
+			alerted: false,
+			change: null,
+		});
+		// Never on the VPN yet: still installing, which its Stage shows.
+		expect(
+			offlineStep(null, site({ online: false, last_seen: null }), t0),
+		).toEqual({
+			since: null,
+			alerted: false,
+			change: null,
+		});
 	});
 });
 

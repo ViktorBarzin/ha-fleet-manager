@@ -61,6 +61,14 @@ export interface SeedSite {
 		encrypted: boolean | null;
 		sealed: boolean | null;
 	};
+	/** The devices the Box's guard blocks; unset is a CLI from before the guard. */
+	blocked?: {
+		ip: string;
+		mac: string;
+		tier: "strict" | "general" | "scan";
+		port: number | null;
+		until: string;
+	}[];
 }
 
 /** A Site's status row, as the worker writes it after a poll. */
@@ -71,6 +79,7 @@ export async function seedSite({
 	own,
 	error,
 	disk,
+	blocked,
 }: SeedSite): Promise<void> {
 	const domain = own ?? { domain: "example.com", host_prefix: "fleet-" };
 	await call("/site", {
@@ -92,8 +101,24 @@ export async function seedSite({
 				...disk,
 			},
 			error: error ?? null,
+			...(blocked === undefined ? {} : { blocked }),
 		},
 	});
+}
+
+export interface SeedEvent {
+	at: string;
+	kind: string;
+	message: string;
+	clock_set: boolean;
+}
+
+/** Box events as the worker stores them, oldest first; `history_gap` marks lost events. */
+export async function seedEvents(
+	slug: string,
+	events: SeedEvent[],
+): Promise<void> {
+	await call("/box-events", { slug, events });
 }
 
 const ID = "0123456789abcdef0123456789abcdef";

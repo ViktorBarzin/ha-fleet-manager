@@ -6,6 +6,8 @@
  */
 import { z } from "zod";
 
+import { type ExemptAction, exemptAddress, GUARD_TIERS } from "./guard";
+
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,30}$/;
 export const SERVICE_TAG_RE = /^[A-Z0-9]{5,20}$/;
 export const PROFILE_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -31,6 +33,7 @@ export const REQUEST_KINDS = [
 	"rotate",
 	"default-domain",
 	"site-domain",
+	"exempt",
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -105,7 +108,8 @@ export type FleetRequest =
 	| { kind: "run"; slug: string | null }
 	| { kind: "rotate"; slug: string }
 	| { kind: "default-domain"; choice: DomainChoice }
-	| { kind: "site-domain"; slug: string; own_domain: DomainChoice | null };
+	| { kind: "site-domain"; slug: string; own_domain: DomainChoice | null }
+	| { kind: "exempt"; slug: string; address: string; action: ExemptAction };
 
 const empty = z.object({}).strict();
 /** An own domain in stored args: `domain` and `host_prefix` both, or neither. */
@@ -119,6 +123,26 @@ const enrollArgs = enrollInput
 	.strict();
 const siteDomainArgs = z.object(ownDomainArgs).strict();
 const defaultDomainArgs = domainChoice.strict();
+/** An exempt address in its one written form (src/lib/guard.ts). */
+const exemptArgs = z
+	.object({
+		address: z
+			.string()
+			.max(64)
+			.transform((value, ctx) => {
+				const address = exemptAddress(value);
+				if (address === null) {
+					ctx.addIssue({
+						code: "custom",
+						message: "an IPv4 address or an IPv6 /64",
+					});
+					return z.NEVER;
+				}
+				return address;
+			}),
+		action: z.enum(["add", "remove"]),
+	})
+	.strict();
 
 function ownDomainOf(args: {
 	domain?: string | undefined;
@@ -214,6 +238,13 @@ export function parseRequest(
 				request: { kind, slug: slugValue, own_domain: own },
 			};
 		}
+		case "exempt": {
+			if (slugValue === null)
+				return { ok: false, reason: `${kind} needs a site` };
+			const parsed = exemptArgs.safeParse(raw);
+			if (!parsed.success) return argsError(kind, parsed.error);
+			return { ok: true, request: { kind, slug: slugValue, ...parsed.data } };
+		}
 	}
 }
 
@@ -245,6 +276,12 @@ export function requestColumns(request: FleetRequest): {
 				kind: request.kind,
 				slug: request.slug,
 				args: ownDomainColumns(request.own_domain),
+			};
+		case "exempt":
+			return {
+				kind: request.kind,
+				slug: request.slug,
+				args: { address: request.address, action: request.action },
 			};
 	}
 }
@@ -286,6 +323,62 @@ export function boxWarnings(run: RunStatus | null): string[] {
 	return warnings;
 }
 
+/**
+ * An array whose elements are checked one by one: one in the wrong shape
+ * is dropped and the rest kept, so one odd event never hides a Site.
+ */
+function eachValid<T extends z.ZodType>(item: T) {
+	return z.array(z.unknown()).transform((items) =>
+		items.flatMap((value) => {
+			const parsed = item.safeParse(value);
+			return parsed.success ? [parsed.data as z.output<T>] : [];
+		}),
+	);
+}
+
+/** A time as the Box writes it (RFC 3339). */
+const isoTime = z
+	.string()
+	.max(40)
+	.refine((value) => !Number.isNaN(Date.parse(value)), "an RFC 3339 time");
+
+/**
+ * One event from the Box's history (`fleet-ops history`): a power cut, a
+ * moved cable, a restart, a blocked device. `message` is one plain English
+ * line the Box wrote; `clock_set` is false when the Box wrote it before its
+ * clock was set, so `at` may be wrong.
+ */
+export const boxEvent = z.object({
+	at: isoTime,
+	kind: z.string().regex(/^[a-z_]{1,32}$/),
+	message: z.string().max(500),
+	clock_set: z.boolean(),
+	fields: z
+		.record(z.string().regex(/^[a-z_]{1,32}$/), z.string().max(500))
+		.default({}),
+});
+export type BoxEvent = z.infer<typeof boxEvent>;
+
+/** The kind of the row the worker stores where the Box's journal lost events it had not read. */
+export const HISTORY_GAP_KIND = "history_gap";
+
+/**
+ * A device the Box's guard blocks now: its address (IPv4, or IPv6 or its
+ * /64), MAC, tier, the port for the strict tier, and when the block ends.
+ */
+export const blockedDevice = z.object({
+	ip: z.string().regex(/^[0-9a-fA-F.:/]{2,49}$/),
+	mac: z
+		.string()
+		.regex(/^(?:[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})?$/)
+		.nullable()
+		.default(null),
+	tier: z.enum(GUARD_TIERS),
+	port: z.number().int().min(1).max(65535).nullable().default(null),
+	until: isoTime,
+});
+export type BlockedDevice = z.infer<typeof blockedDevice>;
+
 /** One element of `homelab fleet status --json`. */
 export const siteStatus = z.object({
 	slug,
@@ -309,11 +402,35 @@ export const siteStatus = z.object({
 	last_seen: z.string().max(40).nullable(),
 	run: runStatus.nullable(),
 	error: z.string().max(500).nullable(),
+	// The fields below are absent from an older CLI's rows.
+	/** What the Box's guard blocks now; read only from a Box that answered. */
+	blocked: eachValid(blockedDevice).nullable().optional(),
+	/** Box events since the cursor the worker passed (`--history-cursor`). */
+	events: eachValid(boxEvent).optional(),
+	/** Where the next read of the Box's history starts. */
+	history_cursor: z
+		.string()
+		.max(1024)
+		.regex(/^[\x21-\x7e]*$/)
+		.nullable()
+		.optional(),
+	/** The Box's journal no longer had the cursor: some events were lost before these. */
+	history_gap: z.boolean().optional(),
 });
-/** One Site's status as stored; its Run may predate the disk fields. */
-export type SiteStatus = Omit<z.infer<typeof siteStatus>, "run"> & {
+type PolledFields = "events" | "history_cursor" | "history_gap";
+/**
+ * One Site's status as stored; its Run may predate the disk fields, and
+ * a row stored before the guard has no `blocked`.
+ */
+export type SiteStatus = Omit<
+	z.infer<typeof siteStatus>,
+	"run" | PolledFields
+> & {
 	run: RunStatus | null;
 };
+/** One Site as a status poll returns it: the stored status plus its new history. */
+export type PolledSite = SiteStatus &
+	Partial<Pick<z.infer<typeof siteStatus>, PolledFields>>;
 
 /**
  * One element of `available` in `homelab fleet domain list --json`: a
@@ -363,6 +480,7 @@ export const KIND_LABELS: Record<RequestKind, string> = {
 	rotate: "Rotate tunnel",
 	"default-domain": "Set fleet default",
 	"site-domain": "Set Box domain",
+	exempt: "Exempt a device",
 };
 
 /** A stored kind's label; a kind an older release ran shows as stored. */

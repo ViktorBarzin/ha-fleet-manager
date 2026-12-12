@@ -6,6 +6,7 @@ import {
 	call,
 	collectErrors,
 	seedDomains,
+	seedEvents,
 	seedSite,
 	shot,
 	signedInPage,
@@ -564,5 +565,115 @@ test("a Box page shows its hostname before the domain list is loaded", async ({
 	);
 	await expect(page.getByTestId("not-loaded")).toBeVisible();
 	await expect(page.getByTestId("move-box")).toHaveCount(0);
+	expect(errors).toEqual([]);
+});
+
+test("a Box page shows its History, its blocked devices, and queues an exemption and its removal", async ({
+	browser,
+}) => {
+	const inAnHour = new Date(Date.now() + 3_600_000).toISOString();
+	await seedSite({
+		slug: "site-1",
+		blocked: [
+			{
+				ip: "192.168.1.66",
+				mac: "aa:bb:cc:dd:ee:ff",
+				tier: "strict",
+				port: 22,
+				until: inAnHour,
+			},
+			{
+				ip: "2001:db8:aa:bb:1:2:3:4",
+				mac: "",
+				tier: "scan",
+				port: null,
+				until: inAnHour,
+			},
+		],
+	});
+	await seedEvents("site-1", [
+		{
+			at: "2026-12-12T06:00:00Z",
+			kind: "history_gap",
+			message: "",
+			clock_set: true,
+		},
+		{
+			at: "2026-12-12T07:58:00Z",
+			kind: "power_cut",
+			message: "The power was cut at 07:41 and came back at 07:58.",
+			clock_set: false,
+		},
+		{
+			at: "2026-12-12T08:37:03Z",
+			kind: "cable_in",
+			message: "The network cable is back in.",
+			clock_set: true,
+		},
+	]);
+	const page = await signedInPage(browser, who, "/sites/site-1");
+	const errors = collectErrors(page);
+
+	const history = page.getByTestId("history");
+	await expect(history.locator("li")).toHaveCount(3);
+	await expect(history.locator("li").first()).toContainText(
+		"The network cable is back in.",
+	);
+	await expect(page.getByTestId("clock-not-set")).toHaveCount(1);
+	await expect(history.locator("li").nth(1)).toContainText("The power was cut");
+	await expect(page.getByTestId("history-gap")).toBeVisible();
+
+	const blocked = page.getByTestId("blocked");
+	await expect(blocked).toContainText(
+		"Too many connections to the Box's SSH (port 22)",
+	);
+	await expect(blocked).toContainText("Scanned Home Assistant for open ports");
+	await expect(page.getByTestId("no-exempt")).toBeVisible();
+	await shot(page, "box-history");
+
+	await page
+		.getByRole("button", { name: "Exempt 2001:db8:aa:bb::/64" })
+		.click();
+	await expect(page.getByTestId("exempt")).toContainText("2001:db8:aa:bb::/64");
+	await expect(page.getByTestId("exempt")).toContainText("being added");
+	expect(await storedRequests()).toEqual([
+		{
+			kind: "exempt",
+			slug: "site-1",
+			args: { address: "2001:db8:aa:bb::/64", action: "add" },
+			requested_by: who,
+			state: "queued",
+		},
+	]);
+
+	// The worker ran it: Remove queues the removal.
+	await call("/finish-requests");
+	// The section polls every 15 s for Requests the worker finished.
+	await expect(
+		page
+			.getByTestId("exempt")
+			.getByRole("button", { name: "Remove", exact: true }),
+	).toBeEnabled({ timeout: 20_000 });
+	await page.getByRole("button", { name: "Remove", exact: true }).click();
+	await expect(page.getByTestId("exempt")).toContainText("being removed");
+	expect((await storedRequests()).at(-1)).toEqual({
+		kind: "exempt",
+		slug: "site-1",
+		args: { address: "2001:db8:aa:bb::/64", action: "remove" },
+		requested_by: who,
+		state: "queued",
+	});
+	await shot(page, "box-history-exempt");
+	expect(errors).toEqual([]);
+});
+
+test("a Box page from an older CLI says it has no history or blocked devices yet", async ({
+	browser,
+}) => {
+	await seedSite({ slug: "site-1" });
+	const page = await signedInPage(browser, who, "/sites/site-1");
+	const errors = collectErrors(page);
+	await expect(page.getByTestId("no-blocked")).toBeVisible();
+	await expect(page.getByTestId("no-history")).toBeVisible();
 	expect(errors).toEqual([]);
 });

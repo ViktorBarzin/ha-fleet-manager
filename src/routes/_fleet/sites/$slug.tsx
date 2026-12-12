@@ -3,6 +3,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
 import { useState } from "react";
 
+import { BoxGuardAndHistory } from "#/components/box-history";
 import { BoxDomainFields } from "#/components/domain-picker";
 import {
 	BoxWarnings,
@@ -57,7 +58,7 @@ import {
 } from "#/server/fleet.functions";
 import type { DomainListView } from "#/server/fleet.server";
 
-/** One Site: its status, actions, logins, enrollment events and Requests. */
+/** One Site: its status, actions, blocked devices, history, logins, enrollment events and Requests. */
 export const Route = createFileRoute("/_fleet/sites/$slug")({
 	component: SitePage,
 });
@@ -217,6 +218,8 @@ function SitePage() {
 			</Section>
 
 			{status ? <DomainCard slug={slug} status={status} /> : null}
+
+			<BoxGuardAndHistory slug={slug} />
 
 			<Logins slug={slug} />
 

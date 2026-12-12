@@ -15,8 +15,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { eq } from "drizzle-orm";
 
-import type { DomainList, SiteStatus } from "#/lib/fleet";
-import { domainList, requests, siteStatus } from "#/server/db/schema.server";
+import type { DomainList, PolledSite, SiteStatus } from "#/lib/fleet";
+import {
+	boxEvents,
+	domainList,
+	requests,
+	siteStatus,
+} from "#/server/db/schema.server";
 import { adminUrl, testDb } from "#/test/db";
 import { childEnv } from "./cli";
 import { createWorker, type WorkerConfig } from "./worker";
@@ -83,7 +88,7 @@ async function storedDomains(): Promise<DomainList | null> {
 	return row?.payload ?? null;
 }
 
-function setStatus(sites: SiteStatus[]) {
+function setStatus(sites: PolledSite[]) {
 	writeFileSync(join(dir, "status.json"), JSON.stringify(sites));
 }
 
@@ -151,6 +156,7 @@ beforeEach(async () => {
 	await t.db.delete(requests);
 	await t.db.delete(domainList);
 	await t.db.delete(siteStatus);
+	await t.db.delete(boxEvents);
 });
 
 describe.skipIf(!adminUrl)("the worker", () => {
@@ -210,8 +216,87 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		await queue("run", null);
 		await w.processNext();
 		expect(calls().slice(2, 3)).toEqual(["fleet run --all"]);
-		expect(slack).toEqual([
-			"HA fleet: site-1: Release aaaaaaa -&gt; bbbbbbb; online -&gt; offline",
+		expect(slack).toEqual(["HA fleet: site-1: Release aaaaaaa -&gt; bbbbbbb"]);
+	});
+
+	test("Slack hears that a Box is offline only after an hour, once, and when it is back", async () => {
+		let now = new Date("2026-12-12T10:00:00Z");
+		const later = (minutes: number) => {
+			now = new Date(now.getTime() + minutes * 60_000);
+		};
+		const w = worker({}, 600_000, { now: () => now });
+		await w.init();
+		setStatus([site({ online: false, run: null })]);
+		// The first poll that sees it offline starts the clock, at 10:10.
+		for (const minutes of [10, 49, 10]) {
+			later(minutes);
+			await w.pollStatus();
+		}
+		expect(slack).toEqual([]);
+		later(2);
+		await w.pollStatus();
+		expect(slack).toEqual(["HA fleet: site-1: offline for 1 h 1 min"]);
+		later(10);
+		await w.pollStatus();
+		expect(slack.length).toBe(1);
+		setStatus([site()]);
+		later(10);
+		await w.pollStatus();
+		expect(slack.at(-1)).toBe("HA fleet: site-1: back online after 1 h 21 min");
+	});
+
+	test("the status poll passes each stored history cursor and stores the new events", async () => {
+		setStatus([
+			{
+				...site(),
+				history_cursor: "s=1;i=2",
+				events: [
+					{
+						at: "2026-12-12T08:37:03Z",
+						kind: "power_cut",
+						message: "The power was cut.",
+						clock_set: true,
+						fields: { since: "2026-12-12T08:20:00Z" },
+					},
+				],
+			},
+		]);
+		const w = worker();
+		await w.init();
+		setStatus([{ ...site(), history_cursor: "s=1;i=3", events: [] }]);
+		await w.pollStatus();
+		expect(calls()).toEqual([
+			"fleet domain list --json",
+			"fleet status --json",
+			"fleet status --json --history-cursor site-1=s=1;i=2",
+		]);
+		const events = await t.db.select().from(boxEvents);
+		expect(events.map((e) => [e.slug, e.kind, e.message])).toEqual([
+			["site-1", "power_cut", "The power was cut."],
+		]);
+		await w.pollStatus();
+		expect(calls().at(-1)).toBe(
+			"fleet status --json --history-cursor site-1=s=1;i=3",
+		);
+	});
+
+	test("an exempt Request runs fleet exempt, and its removal passes --remove", async () => {
+		const w = worker();
+		await w.init();
+		const add = await queue("exempt", "site-1", {
+			address: "192.168.1.50",
+			action: "add",
+		});
+		await w.processNext();
+		await queue("exempt", "site-1", {
+			address: "fd00:1::/64",
+			action: "remove",
+		});
+		await w.processNext();
+		expect((await request(add)).state).toBe("done");
+		expect(calls().slice(2)).toEqual([
+			"fleet exempt site-1 192.168.1.50",
+			"fleet exempt site-1 fd00:1::/64 --remove",
 		]);
 	});
 

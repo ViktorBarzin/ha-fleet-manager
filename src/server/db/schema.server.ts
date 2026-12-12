@@ -7,12 +7,14 @@
  * The web app writes only `requests` (queued rows), `reveals` and
  * `planned_sites`. The worker claims and finishes `requests` and owns
  * `site_status` and `domain_list`, its caches of `homelab fleet status
- * --json` and `homelab fleet domain list --json`; a status poll deletes the
- * plan of every Site it returns.
+ * --json` and `homelab fleet domain list --json`, and `box_events`, the
+ * Boxes' history from the same poll; a status poll deletes the plan of
+ * every Site it returns.
  */
 import { sql } from "drizzle-orm";
 import {
 	bigserial,
+	boolean,
 	check,
 	customType,
 	index,
@@ -20,6 +22,7 @@ import {
 	pgTable,
 	text,
 	timestamp,
+	uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 import type { DomainList, SiteStatus } from "#/lib/fleet";
@@ -76,7 +79,47 @@ export const siteStatus = pgTable("site_status", {
 	/** When the result, Release, online state or HA version last changed. */
 	changedAt: at("changed_at").notNull(),
 	polledAt: at("polled_at").notNull(),
+	/** Where the next read of the Box's history starts; null until a CLI with history printed one. */
+	historyCursor: text("history_cursor"),
+	/** The first poll that saw the Box offline this time; null while online or never on the VPN. */
+	offlineSince: at("offline_since"),
+	/** Slack was told the Box has been offline for an hour. */
+	offlineAlerted: boolean("offline_alerted").notNull().default(false),
 });
+
+/**
+ * The Boxes' history: one row per event the Box logged (src/lib/fleet.ts
+ * boxEvent), stored by the worker's status poll and kept 90 days. The
+ * worker also writes a `history_gap` row when the Box's journal had lost
+ * events it had not read. A repeated event (same Site, time, kind and
+ * message) is stored once. `id` follows the Box's own order.
+ */
+export const boxEvents = pgTable(
+	"box_events",
+	{
+		id: bigserial("id", { mode: "number" }).primaryKey(),
+		slug: text("slug").notNull(),
+		/** When the Box logged it, by the Box's clock. */
+		at: at("at").notNull(),
+		kind: text("kind").notNull(),
+		/** One plain English line the Box wrote. */
+		message: text("message").notNull(),
+		/** False: logged before the Box's clock was set, so `at` may be wrong. */
+		clockSet: boolean("clock_set").notNull(),
+		fields: jsonb<Record<string, string>>("fields").notNull().default({}),
+		/** When the worker stored it. */
+		receivedAt: at("received_at").notNull(),
+	},
+	(table) => [
+		uniqueIndex("box_events_once").on(
+			table.slug,
+			table.at,
+			table.kind,
+			table.message,
+		),
+		index("box_events_slug_id_idx").on(table.slug, table.id),
+	],
+);
 
 export const REVEAL_KINDS = ["login", "recovery"] as const;
 export type RevealKind = (typeof REVEAL_KINDS)[number];

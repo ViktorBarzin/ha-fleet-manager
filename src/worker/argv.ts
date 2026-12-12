@@ -54,6 +54,13 @@ function args(request: FleetRequest): string[] {
 						request.own_domain.domain,
 						`--host-prefix=${request.own_domain.host_prefix}`,
 					];
+		case "exempt":
+			return [
+				"exempt",
+				request.slug,
+				request.address,
+				...(request.action === "remove" ? ["--remove"] : []),
+			];
 	}
 }
 
@@ -61,8 +68,29 @@ export function invocationFor(bin: string, request: FleetRequest): Invocation {
 	return { argv: [bin, "fleet", ...args(request)], stdin: null };
 }
 
-export function statusInvocation(bin: string): Invocation {
-	return { argv: [bin, "fleet", "status", "--json"], stdin: null };
+/**
+ * `fleet status --json`, with `--history-cursor <slug>=<cursor>` for each
+ * Site whose history the worker has read before (the contract's form). A
+ * CLI from before history refuses the flag, but it never printed a cursor,
+ * so the worker has none to pass to it.
+ */
+export function statusInvocation(
+	bin: string,
+	cursors: readonly (readonly [string, string])[],
+): Invocation {
+	return {
+		argv: [
+			bin,
+			"fleet",
+			"status",
+			"--json",
+			...cursors.flatMap(([slug, cursor]) => [
+				"--history-cursor",
+				`${slug}=${cursor}`,
+			]),
+		],
+		stdin: null,
+	};
 }
 
 export function domainListInvocation(bin: string): Invocation {

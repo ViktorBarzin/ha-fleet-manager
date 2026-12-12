@@ -128,6 +128,18 @@ describe("parseRequest", () => {
 				own_domain: { domain: "example.org", host_prefix: "box-" },
 			},
 			{ kind: "site-domain", slug: "site-1", own_domain: null },
+			{
+				kind: "exempt",
+				slug: "site-1",
+				address: "192.168.1.50",
+				action: "add",
+			},
+			{
+				kind: "exempt",
+				slug: "site-1",
+				address: "fd00:1::/64",
+				action: "remove",
+			},
 		] as const;
 		for (const request of requests) {
 			const { kind, slug, args } = requestColumns(request);
@@ -229,11 +241,60 @@ describe("parseRequest", () => {
 			"site-1",
 			{ domain: "example", host_prefix: "" },
 		],
+		[
+			"exempt with no site",
+			"exempt",
+			null,
+			{ address: "192.168.1.50", action: "add" },
+		],
+		[
+			"exempt with an IPv6 address that is not a /64",
+			"exempt",
+			"site-1",
+			{ address: "fd00:1::5", action: "add" },
+		],
+		[
+			"exempt with an IPv4 range",
+			"exempt",
+			"site-1",
+			{ address: "192.168.1.0/24", action: "add" },
+		],
+		[
+			"exempt with a flag for an address",
+			"exempt",
+			"site-1",
+			{ address: "--remove", action: "add" },
+		],
+		[
+			"exempt with another action",
+			"exempt",
+			"site-1",
+			{ address: "192.168.1.50", action: "toggle" },
+		],
+		["exempt with no address", "exempt", "site-1", { action: "add" }],
 	])("refuses %s", (_name, kind, slug, args) => {
 		expect(parseRequest(kind, slug, args).ok).toBe(false);
 	});
 
+	test("an exempt address is stored in its one written form", () => {
+		expect(
+			parseRequest("exempt", "site-1", {
+				address: "FD00:0001:0:0:1:2:3:4/64",
+				action: "add",
+			}),
+		).toEqual({
+			ok: true,
+			request: {
+				kind: "exempt",
+				slug: "site-1",
+				address: "fd00:1::/64",
+				action: "add",
+			},
+		});
+	});
+
 	test("the History labels every kind, and names one it no longer runs", () => {
+		expect(kindLabel("exempt")).toBe("Exempt a device");
 		expect(kindLabel("default-domain")).toBe("Set fleet default");
 		expect(kindLabel("site-domain")).toBe("Set Box domain");
 		expect(kindLabel("enroll")).toBe("Enroll");
@@ -325,6 +386,89 @@ describe("siteStatus", () => {
 				...good,
 				run: { ...good.run, encrypted: "yes" },
 			}).success,
+		).toBe(false);
+	});
+});
+
+describe("siteStatus history and guard fields", () => {
+	const good = {
+		slug: "site-1",
+		serial: "ABC1234",
+		hostname: "fleet-site-1.example.com",
+		domain: "example.com",
+		host_prefix: "fleet-",
+		follows_default: true,
+		online: true,
+		last_seen: "2026-12-09T10:00:00Z",
+		run: null,
+		error: null,
+	};
+	const event = {
+		at: "2026-12-12T08:37:03Z",
+		kind: "cable_in",
+		message: "The network cable is back in.",
+		clock_set: true,
+		fields: { hop: "internet", seconds: "312" },
+	};
+	const blocked = {
+		ip: "192.168.1.66",
+		mac: "aa:bb:cc:dd:ee:ff",
+		tier: "strict" as const,
+		port: 22,
+		until: "2026-12-12T09:37:03Z",
+	};
+
+	test("a row from an older CLI has none of them, and still parses", () => {
+		const parsed = siteStatus.parse(good);
+		expect(parsed.events).toBeUndefined();
+		expect(parsed.blocked).toBeUndefined();
+		expect(parsed.history_cursor).toBeUndefined();
+		expect(parsed.history_gap).toBeUndefined();
+	});
+
+	test("takes events, the cursor, the gap and the blocked devices", () => {
+		const parsed = siteStatus.parse({
+			...good,
+			events: [event, { ...event, kind: "reboot", fields: undefined }],
+			history_cursor: "s=0a1b;i=2c;b=3d;m=4e;t=5f;x=60",
+			history_gap: true,
+			blocked: [
+				blocked,
+				{ ...blocked, tier: "general", port: undefined, mac: "" },
+			],
+		});
+		expect(parsed.events).toEqual([
+			event,
+			{ ...event, kind: "reboot", fields: {} },
+		]);
+		expect(parsed.history_cursor).toBe("s=0a1b;i=2c;b=3d;m=4e;t=5f;x=60");
+		expect(parsed.history_gap).toBe(true);
+		expect(parsed.blocked).toHaveLength(2);
+	});
+
+	test("drops an event or a blocked device in the wrong shape and keeps the Site", () => {
+		const parsed = siteStatus.parse({
+			...good,
+			events: [
+				event,
+				{ ...event, at: "yesterday" },
+				{ ...event, kind: "<!channel>" },
+				{ ...event, message: "x".repeat(501) },
+				{ ...event, fields: { "<b>": "x" } },
+			],
+			blocked: [
+				blocked,
+				{ ...blocked, tier: "ban" },
+				{ ...blocked, ip: "<x>" },
+			],
+		});
+		expect(parsed.events).toEqual([event]);
+		expect(parsed.blocked).toEqual([blocked]);
+	});
+
+	test("refuses a cursor with spaces or control characters", () => {
+		expect(
+			siteStatus.safeParse({ ...good, history_cursor: "s=1 i=2" }).success,
 		).toBe(false);
 	});
 });
