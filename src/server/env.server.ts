@@ -310,6 +310,14 @@ export function bootSettings(): BootSettings | null {
 	return { url: url.replace(/\/+$/, ""), readToken };
 }
 
+/**
+ * INSTALLER_PAGE_TOKEN (or its _FILE): the bearer token the Installer page
+ * sends to /api/installer/sites. Null turns the route off.
+ */
+export function installerPageToken(): string | null {
+	return secret("INSTALLER_PAGE_TOKEN");
+}
+
 /** Where the hardware profiles are listed, and how long a list is kept. */
 export interface ProfileSettings {
 	/** FLEET_PROFILES_URL: Forgejo's contents listing of profiles/ in the fleet repo. */

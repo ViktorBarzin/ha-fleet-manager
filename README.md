@@ -53,6 +53,19 @@ USB stick, so the page writes the image's files instead (`stickFiles` reads
 the FAT12 image) through the File System Access API. A UEFI firmware boots
 `\EFI\BOOT\BOOTX64.EFI` from the FAT32 stick the same as from the image.
 
+## The Installer page's API
+
+`GET /api/installer/sites` serves the Installer page, which lives on the
+Installer's own web site, outside this repo. It takes one bearer token
+(`INSTALLER_PAGE_TOKEN`, Vault `secret/ha-fleet-manager`
+`installer_page_token`) and no sign-in, since the caller is that web site's
+server. It answers `{polled_at, sites}`, each Site with only its Location (the
+boot server's, a plan's, or else its slug), one of `works`, `installing`,
+`offline`, `needs_look`, `since`, its HA `url` and `step` of `steps`: no
+Service tag, login or log. The four words come from the Fleet's Stage
+(`src/lib/installer.ts`): Live is `works`, Offline is `offline`, every other
+problem is `needs_look` and the rest is `installing`.
+
 ## Profiles
 
 A profile is a `.yml` file under `profiles/` in the public fleet repo
@@ -144,6 +157,7 @@ Web app: the `tanstack_app` module's env contract (infra
 | `VAULT_K8S_TOKEN_FILE` | the mounted service account token | the JWT for the login |
 | `VAULT_LOGIN_PREFIX` | `ha-fleet-login` | under KV mount `secret` |
 | `VAULT_RECOVERY_PREFIX` | `ha-fleet/_recovery` | the Recovery keys, under KV mount `secret` |
+| `INSTALLER_PAGE_TOKEN` or `INSTALLER_PAGE_TOKEN_FILE` | none | the bearer token of `/api/installer/sites`; unset answers 404 there |
 
 Worker:
 

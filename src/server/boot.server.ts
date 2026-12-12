@@ -86,17 +86,23 @@ const entryShape = z.object({
 	ready_at: at.nullable(),
 	// A boot server from before Locked reports sends none.
 	locked_at: at.nullable().optional(),
+	location: z.string().max(500).optional(),
 });
 const entriesBody = z.object({ entries: z.array(z.unknown()) });
 
 export type EntriesResult =
-	| { ok: true; entries: Map<string, BootEntry> }
+	| {
+			ok: true;
+			entries: Map<string, BootEntry>;
+			/** Each entry's Location, for the Installer page only. */
+			locations: Map<string, string>;
+	  }
 	| { ok: false; reason: string };
 
 /**
  * Every boot server entry (GET /api/admin/entries), keyed by Service tag,
- * with only the fields a Stage reads: the location stays on the boot server.
- * An entry in another shape is dropped.
+ * with only the fields a Stage reads; the Locations come apart, so the
+ * Fleet's pages never carry them. An entry in another shape is dropped.
  */
 export async function bootEntries(
 	settings: BootSettings | null,
@@ -117,11 +123,15 @@ export async function bootEntries(
 		if (!parsed.success)
 			return { ok: false, reason: "the boot server answered something else" };
 		const entries = new Map<string, BootEntry>();
+		const locations = new Map<string, string>();
 		for (const item of parsed.data.entries) {
 			const entry = entryShape.safeParse(item);
-			if (entry.success) entries.set(entry.data.serial, entry.data);
+			if (!entry.success) continue;
+			const { location, ...stageFields } = entry.data;
+			entries.set(stageFields.serial, stageFields);
+			if (location) locations.set(stageFields.serial, location);
 		}
-		return { ok: true, entries };
+		return { ok: true, entries, locations };
 	} catch (err) {
 		return {
 			ok: false,

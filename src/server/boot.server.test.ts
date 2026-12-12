@@ -174,6 +174,12 @@ test("bootEntries keeps each well-formed entry, by Service tag, with only the St
 	expect(auth.at(-1)).toBe("Bearer read-token");
 });
 
+test("bootEntries keeps the Locations apart, by Service tag, and skips an entry without one", async () => {
+	const result = await bootEntries(settings());
+	if (!result.ok) throw new Error(result.reason);
+	expect([...result.locations]).toEqual([["ABC1234", "Shop 1"]]);
+});
+
 test("bootEntries reads locked_at, and an entry from an older boot server has none", async () => {
 	const result = await bootEntries(settings());
 	if (!result.ok) throw new Error(result.reason);

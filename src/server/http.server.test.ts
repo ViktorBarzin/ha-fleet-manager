@@ -24,6 +24,8 @@ const ENTRY = resolve(APP_DIR, ".output/server/index.mjs");
 const adminUrl = process.env.TEST_DATABASE_URL;
 const ready = Boolean(adminUrl) && existsSync(ENTRY);
 
+const INSTALLER_TOKEN = "installer-test-token-0123456789abcdef";
+
 let database: Awaited<ReturnType<typeof migratedTestDatabase>>;
 let mock: MockAuthentik;
 let server: BuiltServer;
@@ -53,6 +55,7 @@ beforeAll(async () => {
 			AUTHENTIK_API_URL: mock.apiUrl,
 			AUTHENTIK_READER_TOKEN: mock.readerToken,
 			AUTHENTIK_APPROVER_TOKEN: mock.approverToken,
+			INSTALLER_PAGE_TOKEN: INSTALLER_TOKEN,
 		},
 		origin: (port) => ({ PUBLIC_ORIGINS: `http://127.0.0.1:${port}` }),
 	});
@@ -257,6 +260,31 @@ describe.skipIf(!ready)("the built server", () => {
 			(await get("/api/sites", jar, { authorization: "Bearer not-a-jwt" }))
 				.status,
 		).toBe(401);
+	});
+
+	test("/api/installer/sites answers its token only, and never a sign-in", async () => {
+		expect((await get("/api/installer/sites", null)).status).toBe(401);
+		expect(
+			(
+				await get("/api/installer/sites", null, {
+					authorization: `Bearer ${INSTALLER_TOKEN}x`,
+				})
+			).status,
+		).toBe(401);
+		mock.addUser({
+			username: "admin-only@example.com",
+			groups: [app.adminsGroup],
+		});
+		const { jar } = await signIn("admin-only@example.com");
+		expect((await get("/api/installer/sites", jar)).status).toBe(401);
+		const ok = await get("/api/installer/sites", null, {
+			authorization: `Bearer ${INSTALLER_TOKEN}`,
+		});
+		expect(ok.status).toBe(200);
+		expect(ok.headers.get("cache-control")).toBe("no-store");
+		const body = await ok.json();
+		expect(Array.isArray(body.sites)).toBe(true);
+		expect("polled_at" in body).toBe(true);
 	});
 
 	test("the anonymous guest gets prompt=login once", async () => {

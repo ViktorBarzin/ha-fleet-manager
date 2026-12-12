@@ -297,7 +297,10 @@ together:
   `planned_sites`; a status poll deletes the plan of every Site it returns.
   Every server function and `/api` route starts with `requireFleetAdmin`
   (`src/server/guard.server.ts`): the `HA Fleet Admins` group, re-checked
-  within a minute. Nobody is approved into the app from inside it.
+  within a minute. Nobody is approved into the app from inside it. One
+  exception: `/api/installer/sites` takes only the Installer page's bearer
+  token (`installer.server.ts`) and answers with no Service tag, login or
+  log; keep it that way (README, "The Installer page's API").
 - `src/lib/fleet.ts` holds the CLI's patterns (infra `cli/fleet.go`). The
   web app parses a Request with them before it inserts it, and the worker
   parses the stored row again before it runs it.

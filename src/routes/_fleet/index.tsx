@@ -13,14 +13,10 @@ import {
 } from "#/components/fleet";
 import { StageCell } from "#/components/stages";
 import { Button } from "#/components/ui/button";
-import {
-	APPLY_HINT,
-	type PlanView,
-	type SiteStatus,
-	shortRelease,
-} from "#/lib/fleet";
+import { APPLY_HINT, type SiteStatus, shortRelease } from "#/lib/fleet";
+import { fleetRows, type Row } from "#/lib/fleet-rows";
 import { fleetKeys } from "#/lib/query-keys";
-import { type Stage, type StageState, siteStage } from "#/lib/stages";
+import type { StageState } from "#/lib/stages";
 import { getFleet, runNow } from "#/server/fleet.functions";
 
 /**
@@ -33,55 +29,13 @@ export const Route = createFileRoute("/_fleet/")({
 
 const headers = () => ({ [CLIENT_ID_HEADER]: clientId() });
 
-interface Row {
-	slug: string;
-	serial: string | null;
-	status: SiteStatus | null;
-	plan: PlanView | null;
-	stage: Stage;
-}
-
 type Fleet = Awaited<ReturnType<typeof getFleet>>;
 
-function fleetRows(fleet: Fleet, now: Date): Row[] {
-	const entries = new Map(
-		fleet.boot.ok ? fleet.boot.entries.map((e) => [e.serial, e]) : [],
+function rowsOf(fleet: Fleet, now: Date): Row[] {
+	return fleetRows(
+		{ ...fleet, entries: fleet.boot.ok ? fleet.boot.entries : [] },
+		now,
 	);
-	const enrolled = new Set(fleet.sites.map((s) => s.status.slug));
-	const rows: Row[] = fleet.sites.map(({ status, polledAt }) => ({
-		slug: status.slug,
-		serial: status.serial,
-		status,
-		plan: null,
-		stage: siteStage({
-			now,
-			plan: null,
-			enroll: null,
-			entry: entries.get(status.serial) ?? null,
-			events: null,
-			status,
-			polledAt,
-		}),
-	}));
-	for (const plan of fleet.plans) {
-		if (enrolled.has(plan.slug)) continue;
-		rows.push({
-			slug: plan.slug,
-			serial: plan.serviceTag,
-			status: null,
-			plan,
-			stage: siteStage({
-				now,
-				plan,
-				enroll: fleet.enrolls[plan.slug] ?? null,
-				entry: plan.serviceTag ? (entries.get(plan.serviceTag) ?? null) : null,
-				events: null,
-				status: null,
-				polledAt: null,
-			}),
-		});
-	}
-	return rows.sort((a, b) => a.slug.localeCompare(b.slug));
 }
 
 const SUMMARY: { state: StageState; label: string }[] = [
@@ -132,7 +86,7 @@ function FleetPage() {
 		.map((s) => s.polledAt)
 		.sort()
 		.at(-1);
-	const rows = fleet.data ? fleetRows(fleet.data, new Date()) : [];
+	const rows = fleet.data ? rowsOf(fleet.data, new Date()) : [];
 
 	return (
 		<main className="flex flex-col gap-4">

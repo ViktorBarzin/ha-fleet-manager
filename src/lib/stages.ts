@@ -70,6 +70,8 @@ export interface Stage {
 	log: string | null;
 	/** The TPM refused to unlock the disk: a person must type the Recovery key. */
 	locked: boolean;
+	/** The Box does not answer on the VPN, and nothing else is wrong first. */
+	offline: boolean;
 	steps: Step[];
 }
 
@@ -187,7 +189,18 @@ export function siteStage(input: StageInput): Stage {
 		detail: string,
 		since: string | null,
 		log: string | null = null,
-	): Stage => ({ step, state, title, detail, since, log, locked, steps });
+		offline = false,
+	): Stage => ({
+		step,
+		state,
+		title,
+		detail,
+		since,
+		log,
+		locked,
+		offline,
+		steps,
+	});
 
 	if (!done.tag)
 		return of(
@@ -287,6 +300,8 @@ export function siteStage(input: StageInput): Stage {
 			"Offline",
 			"The Box does not answer on the VPN. Check its power and network cable.",
 			status.last_seen,
+			null,
+			true,
 		);
 	if (status?.run?.result === "failed")
 		return of(
