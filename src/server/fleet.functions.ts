@@ -41,6 +41,7 @@ import {
 } from "./fleet.server";
 import { requireFleetAdmin, staleSignIn } from "./guard.server";
 import { revealLogins } from "./logins.server";
+import { photoVersion, photoVersions } from "./photos.server";
 import {
 	checkProfile,
 	type ProfileSource,
@@ -102,14 +103,18 @@ function enrollRecord(
 	return Object.fromEntries(map);
 }
 
-/** Every Site with what its Stage needs: status, plan, newest Enroll, boot entry. */
+/**
+ * Every Site with what its Stage needs: status, plan, newest Enroll, boot
+ * entry, and each Site's photo version by slug (a Site with no photo has no key).
+ */
 export const getFleet = createServerFn({ method: "GET" }).handler(async () => {
 	await fleetAdmin();
 	const db = pool.getDb();
-	const [sites, plans, boot] = await Promise.all([
+	const [sites, plans, boot, photos] = await Promise.all([
 		listSites(db),
 		listPlans(db),
 		entryList(),
+		photoVersions(db),
 	]);
 	const enrolls = await latestEnrolls(
 		db,
@@ -120,6 +125,7 @@ export const getFleet = createServerFn({ method: "GET" }).handler(async () => {
 		plans: plans.map(planView),
 		enrolls: enrollRecord(enrolls),
 		boot,
+		photos,
 	};
 });
 
@@ -128,17 +134,20 @@ export const getSitePage = createServerFn({ method: "GET" })
 	.handler(async ({ data }) => {
 		await fleetAdmin();
 		const db = pool.getDb();
-		const [site, plan, history, enrolls] = await Promise.all([
+		const [site, plan, history, enrolls, photo] = await Promise.all([
 			getSite(db, data.slug),
 			getPlan(db, data.slug),
 			listRequests(db, { limit: 20, slug: data.slug }),
 			latestEnrolls(db, [data.slug]),
+			photoVersion(db, data.slug),
 		]);
 		return {
 			site,
 			plan: plan ? planView(plan) : null,
 			enroll: enrolls.get(data.slug) ?? null,
 			history,
+			/** The photo's version (updated_at in ms), or null when the Site has none. */
+			photo,
 		};
 	});
 

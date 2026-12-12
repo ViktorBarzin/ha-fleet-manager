@@ -4,8 +4,9 @@
  * migrations to drizzle/. Migrations are additive (expand, then contract in
  * a later release), so the previous image stays a working rollback.
  *
- * The web app writes only `requests` (queued rows), `reveals` and
- * `planned_sites`. The worker claims and finishes `requests` and owns
+ * The web app writes only `requests` (queued rows), `reveals`,
+ * `planned_sites` and `site_photos`, the Fleet admins' photo of each Site,
+ * which changes nothing on a Box. The worker claims and finishes `requests` and owns
  * `site_status` and `domain_list`, its caches of `homelab fleet status
  * --json` and `homelab fleet domain list --json`, and `box_events`, the
  * Boxes' history from the same poll; a status poll deletes the plan of
@@ -26,6 +27,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 import type { DomainList, SiteStatus } from "#/lib/fleet";
+import type { ImageType } from "#/lib/photo";
 
 export * from "@viktorbarzin/auth/schema";
 
@@ -46,6 +48,11 @@ function jsonb<T>(name: string) {
 
 const at = (name: string) =>
 	timestamp(name, { withTimezone: true, mode: "date" });
+
+/** Bytes. Drizzle 0.45 has no bytea; Bun SQL takes a Uint8Array and gives back a Buffer, which is one. */
+const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
+	dataType: () => "bytea",
+});
 
 export const requests = pgTable(
 	"requests",
@@ -157,6 +164,25 @@ export const plannedSites = pgTable("planned_sites", {
 	hostPrefix: text("host_prefix").notNull().default(""),
 	createdBy: text("created_by").notNull(),
 	createdAt: at("created_at").defaultNow().notNull(),
+});
+
+/**
+ * One photo per Site slug, from the Site page. No foreign key: the photo
+ * outlives a removed Site and serves a Planned Site with the same slug.
+ * The type columns hold the type sniffed from the bytes (src/lib/photo.ts).
+ */
+export const sitePhotos = pgTable("site_photos", {
+	slug: text("slug").primaryKey(),
+	/** At most 1600 px on the long side and 2 MB. */
+	photo: bytea("photo").notNull(),
+	photoType: text("photo_type").$type<ImageType>().notNull(),
+	/** At most 160 px on the long side and 100 KB, for the Fleet list. */
+	thumb: bytea("thumb").notNull(),
+	thumbType: text("thumb_type").$type<ImageType>().notNull(),
+	/** The Fleet admin's username. */
+	updatedBy: text("updated_by").notNull(),
+	/** The photo's version in its URL. */
+	updatedAt: at("updated_at").notNull(),
 });
 
 /**

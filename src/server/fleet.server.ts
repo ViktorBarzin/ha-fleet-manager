@@ -51,7 +51,7 @@ async function insertRequest(
 }
 
 /** Every open page refetches these keys; `source` is the tab that skips it. */
-function publish(
+export function publish(
 	tx: Tx,
 	keys: readonly (readonly string[])[],
 	source: string | null,

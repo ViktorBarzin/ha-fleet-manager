@@ -25,6 +25,7 @@ import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiAuthFinishRouteImport } from './routes/api/auth/finish'
 import { Route as ApiAuthStartRouteImport } from './routes/api/auth/start'
 import { Route as ApiInstallerSitesRouteImport } from './routes/api/installer/sites'
+import { Route as ApiSitesSlugPhotoRouteImport } from './routes/api/sites/$slug/photo'
 
 const FleetRoute = FleetRouteImport.update({
   id: '/_fleet',
@@ -105,6 +106,11 @@ const ApiInstallerSitesRoute = ApiInstallerSitesRouteImport.update({
   path: '/api/installer/sites',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiSitesSlugPhotoRoute = ApiSitesSlugPhotoRouteImport.update({
+  id: '/$slug/photo',
+  path: '/$slug/photo',
+  getParentRoute: () => ApiSitesRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof FleetIndexRoute
@@ -116,12 +122,13 @@ export interface FileRoutesByFullPath {
   '/how': typeof FleetHowRoute
   '/stick': typeof FleetStickRoute
   '/api/events': typeof ApiEventsRoute
-  '/api/sites': typeof ApiSitesRoute
+  '/api/sites': typeof ApiSitesRouteWithChildren
   '/sites/$slug': typeof FleetSitesSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/auth/finish': typeof ApiAuthFinishRoute
   '/api/auth/start': typeof ApiAuthStartRoute
   '/api/installer/sites': typeof ApiInstallerSitesRoute
+  '/api/sites/$slug/photo': typeof ApiSitesSlugPhotoRoute
 }
 export interface FileRoutesByTo {
   '/healthz': typeof HealthzRoute
@@ -132,13 +139,14 @@ export interface FileRoutesByTo {
   '/how': typeof FleetHowRoute
   '/stick': typeof FleetStickRoute
   '/api/events': typeof ApiEventsRoute
-  '/api/sites': typeof ApiSitesRoute
+  '/api/sites': typeof ApiSitesRouteWithChildren
   '/': typeof FleetIndexRoute
   '/sites/$slug': typeof FleetSitesSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/auth/finish': typeof ApiAuthFinishRoute
   '/api/auth/start': typeof ApiAuthStartRoute
   '/api/installer/sites': typeof ApiInstallerSitesRoute
+  '/api/sites/$slug/photo': typeof ApiSitesSlugPhotoRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -151,13 +159,14 @@ export interface FileRoutesById {
   '/_fleet/how': typeof FleetHowRoute
   '/_fleet/stick': typeof FleetStickRoute
   '/api/events': typeof ApiEventsRoute
-  '/api/sites': typeof ApiSitesRoute
+  '/api/sites': typeof ApiSitesRouteWithChildren
   '/_fleet/': typeof FleetIndexRoute
   '/_fleet/sites/$slug': typeof FleetSitesSlugRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/auth/finish': typeof ApiAuthFinishRoute
   '/api/auth/start': typeof ApiAuthStartRoute
   '/api/installer/sites': typeof ApiInstallerSitesRoute
+  '/api/sites/$slug/photo': typeof ApiSitesSlugPhotoRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -177,6 +186,7 @@ export interface FileRouteTypes {
     | '/api/auth/finish'
     | '/api/auth/start'
     | '/api/installer/sites'
+    | '/api/sites/$slug/photo'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/healthz'
@@ -194,6 +204,7 @@ export interface FileRouteTypes {
     | '/api/auth/finish'
     | '/api/auth/start'
     | '/api/installer/sites'
+    | '/api/sites/$slug/photo'
   id:
     | '__root__'
     | '/_fleet'
@@ -212,6 +223,7 @@ export interface FileRouteTypes {
     | '/api/auth/finish'
     | '/api/auth/start'
     | '/api/installer/sites'
+    | '/api/sites/$slug/photo'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -219,7 +231,7 @@ export interface RootRouteChildren {
   HealthzRoute: typeof HealthzRoute
   PendingRoute: typeof PendingRoute
   ApiEventsRoute: typeof ApiEventsRoute
-  ApiSitesRoute: typeof ApiSitesRoute
+  ApiSitesRoute: typeof ApiSitesRouteWithChildren
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiAuthFinishRoute: typeof ApiAuthFinishRoute
   ApiAuthStartRoute: typeof ApiAuthStartRoute
@@ -340,6 +352,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiInstallerSitesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/sites/$slug/photo': {
+      id: '/api/sites/$slug/photo'
+      path: '/$slug/photo'
+      fullPath: '/api/sites/$slug/photo'
+      preLoaderRoute: typeof ApiSitesSlugPhotoRouteImport
+      parentRoute: typeof ApiSitesRoute
+    }
   }
 }
 
@@ -365,12 +384,24 @@ const FleetRouteChildren: FleetRouteChildren = {
 
 const FleetRouteWithChildren = FleetRoute._addFileChildren(FleetRouteChildren)
 
+interface ApiSitesRouteChildren {
+  ApiSitesSlugPhotoRoute: typeof ApiSitesSlugPhotoRoute
+}
+
+const ApiSitesRouteChildren: ApiSitesRouteChildren = {
+  ApiSitesSlugPhotoRoute: ApiSitesSlugPhotoRoute,
+}
+
+const ApiSitesRouteWithChildren = ApiSitesRoute._addFileChildren(
+  ApiSitesRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   FleetRoute: FleetRouteWithChildren,
   HealthzRoute: HealthzRoute,
   PendingRoute: PendingRoute,
   ApiEventsRoute: ApiEventsRoute,
-  ApiSitesRoute: ApiSitesRoute,
+  ApiSitesRoute: ApiSitesRouteWithChildren,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiAuthFinishRoute: ApiAuthFinishRoute,
   ApiAuthStartRoute: ApiAuthStartRoute,

@@ -11,6 +11,7 @@ import {
 	RunResult,
 	When,
 } from "#/components/fleet";
+import { SiteThumb } from "#/components/site-photo";
 import { StageCell } from "#/components/stages";
 import { Button } from "#/components/ui/button";
 import { APPLY_HINT, type SiteStatus, shortRelease } from "#/lib/fleet";
@@ -150,6 +151,9 @@ function FleetPage() {
 						<table className="w-full text-sm" data-testid="sites">
 							<thead className="bg-muted/50 text-left text-xs text-muted-foreground">
 								<tr>
+									<th className="w-16 px-3 py-2">
+										<span className="sr-only">Photo</span>
+									</th>
 									<th className="px-3 py-2 font-medium">Site</th>
 									<th className="px-3 py-2 font-medium">Stage</th>
 									<th className="px-3 py-2 font-medium">Service tag</th>
@@ -174,6 +178,13 @@ function FleetPage() {
 												});
 										}}
 									>
+										<td className="px-3 py-2">
+											<SiteThumb
+												slug={row.slug}
+												// `?.`: an older server, after a rollback, sends no photos.
+												version={fleet.data.photos?.[row.slug]}
+											/>
+										</td>
 										<td className="px-3 py-2 font-medium">
 											<Link
 												to="/sites/$slug"

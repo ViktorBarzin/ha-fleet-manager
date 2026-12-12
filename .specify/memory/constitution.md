@@ -2,8 +2,8 @@
 
 ## Core Principles
 
-### The web app only queues Requests
-The web app writes only `requests`, `reveals` and `planned_sites`, and has no Kubernetes rights and no Vault write. The worker claims one queued Request at a time and runs `homelab fleet`; every fleet change goes through that CLI.
+### The web app changes the fleet only through Requests
+The web app writes only `requests`, `reveals`, `planned_sites` and `site_photos`, and has no Kubernetes rights and no Vault write. A Site photo is the app's own data and changes nothing on a Box, so it is no Request. The worker claims one queued Request at a time and runs `homelab fleet`; every fleet change goes through that CLI.
 
 ### A Request is parsed twice and runs with no shell
 `src/lib/fleet.ts` holds the CLI's patterns from infra `cli/fleet.go`. The web app parses a Request with them before it inserts it, and the worker parses the stored row again before it runs the CLI without a shell. A secret never goes into argv or the stored args; it goes on stdin.
@@ -22,4 +22,4 @@ A push to `master` builds and deploys the web app. The worker reaches production
 
 Working rules for agents live in AGENTS.md; this file holds only what a plan for this repo must respect.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-12 | **Last Amended**: 2026-12-12
+**Version**: 1.1.0 | **Ratified**: 2026-12-12 | **Last Amended**: 2026-12-12

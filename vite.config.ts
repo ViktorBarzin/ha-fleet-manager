@@ -18,6 +18,22 @@ export default defineConfig({
 		},
 	},
 	plugins: [
+		// `vite dev` only. Nitro's dev server hands a request with
+		// `Sec-Fetch-Dest: image` to Vite as a static asset unless a Nitro
+		// route matches it, and the /api routes are TanStack routes behind
+		// Nitro's catch-all, so an <img> of /api/sites/$slug/photo got 404.
+		// Dropping the header for /api/ lets Nitro serve it. Listed before
+		// nitro() so this middleware runs first.
+		{
+			name: "api-is-never-an-asset",
+			configureServer(server) {
+				server.middlewares.use((req, _res, next) => {
+					if (req.url?.startsWith("/api/"))
+						delete req.headers["sec-fetch-dest"];
+					next();
+				});
+			},
+		},
 		// Bun preset: `bun .output/server/index.mjs` (ADR-0001, Runtime).
 		nitro({
 			preset: "bun",

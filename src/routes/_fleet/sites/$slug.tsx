@@ -16,6 +16,7 @@ import {
 	When,
 } from "#/components/fleet";
 import { ProfileField } from "#/components/profile-field";
+import { SitePhotoCard } from "#/components/site-photo";
 import { InstallBar, Timeline } from "#/components/stages";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
@@ -98,7 +99,7 @@ function SitePage() {
 	if (page.isPending)
 		return <p className="text-muted-foreground">Loading...</p>;
 	if (page.isError) return <ErrorNote error={page.error} />;
-	const { site, plan, enroll, history } = page.data;
+	const { site, plan, enroll, history, photo } = page.data;
 	const status = site?.status;
 	const boot = events.data?.ok ? events.data : null;
 	const now = new Date();
@@ -147,6 +148,7 @@ function SitePage() {
 				{locked}
 				{stage.locked ? <RecoveryKey slug={slug} /> : null}
 				<PlanSection plan={plan} />
+				<SitePhotoCard slug={slug} version={photo} />
 				<RequestList history={history} />
 			</main>
 		);
@@ -216,6 +218,8 @@ function SitePage() {
 				) : null}
 				<ErrorNote error={action.error} />
 			</Section>
+
+			<SitePhotoCard slug={slug} version={photo} />
 
 			{status ? <DomainCard slug={slug} status={status} /> : null}
 

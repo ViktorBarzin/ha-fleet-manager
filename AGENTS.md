@@ -293,8 +293,10 @@ The fleet manager for the HA fleet; README.md has the pages, the Request
 kinds, the commands and the env of both processes. Rules that hold it
 together:
 
-- The web app writes only `requests` (queued rows), `reveals` and
-  `planned_sites`; a status poll deletes the plan of every Site it returns.
+- The web app writes only `requests` (queued rows), `reveals`,
+  `planned_sites` and `site_photos`; a status poll deletes the plan of every
+  Site it returns. A Site photo is the app's own data and changes nothing on
+  a Box, so it is no Request; removing a Site keeps its photo.
   Every server function and `/api` route starts with `requireFleetAdmin`
   (`src/server/guard.server.ts`): the `HA Fleet Admins` group, re-checked
   within a minute. Nobody is approved into the app from inside it. One

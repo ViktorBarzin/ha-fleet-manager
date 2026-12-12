@@ -298,7 +298,13 @@ const control = Bun.serve({
 			await database.client`delete from reveals`;
 			await database.client`delete from domain_list`;
 			await database.client`delete from box_events`;
+			await database.client`delete from site_photos`;
 			return Response.json({ ok: true });
+		}
+		if (pathname === "/photos") {
+			const rows =
+				await database.client`select slug, photo_type, thumb_type, octet_length(photo) as photo_bytes, updated_by from site_photos order by slug`;
+			return Response.json({ photos: rows });
 		}
 		if (pathname === "/reveals") {
 			const rows =

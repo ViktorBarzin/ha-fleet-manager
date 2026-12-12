@@ -153,6 +153,19 @@ export async function storedRequests(): Promise<StoredRequest[]> {
 	return ((await call("/requests")) as { requests: StoredRequest[] }).requests;
 }
 
+export interface StoredPhoto {
+	slug: string;
+	photo_type: string;
+	thumb_type: string;
+	photo_bytes: number;
+	updated_by: string;
+}
+
+/** The rows of site_photos, without their bytes. */
+export async function storedPhotos(): Promise<StoredPhoto[]> {
+	return ((await call("/photos")) as { photos: StoredPhoto[] }).photos;
+}
+
 /**
  * A full-page screenshot to $E2E_SHOTS/<name>.png when E2E_SHOTS names a
  * folder (e.g. `.shots`, git-ignored, kept across runs unlike test-results).

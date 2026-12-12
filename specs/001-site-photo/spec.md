@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-12
 
-**Status**: Draft
+**Status**: Implemented
 
 **Input**: User description: "Let's add the ability to attach a photo to a Site, so that it's easier to remember which one is which."
 

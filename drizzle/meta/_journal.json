@@ -78,6 +78,13 @@
       "when": 1797068703926,
       "tag": "0010_box_history",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797080235936,
+      "tag": "0011_site_photos",
+      "breakpoints": true
     }
   ]
 }
