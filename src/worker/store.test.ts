@@ -273,7 +273,7 @@ describe.skipIf(!adminUrl)("pollStore", () => {
 		});
 	});
 
-	test("a renamed Site keeps its store folder: the row carries the Site's slug of today", async () => {
+	test("backup.folder-survives-rename: a renamed Site keeps its store folder; the row carries the Site's slug of today", async () => {
 		const at = new Date("2026-12-12T11:00:00Z");
 		await t.db.insert(siteStatus).values({
 			slug: "sim2",

@@ -110,6 +110,7 @@ Every night the Box copies Home Assistant's configuration into the Site's privat
 - A Reset or a new golden backup changes Home Assistant's instance, and Home Assistant's own retention counts only backups of the current instance: the fleet deletes the older ones by the same rules (`backup.keeps-seven`).
 - Someone restores a backup made before a Reset: Home Assistant comes back with that backup's settings and logins, which are the Site's own.
 - A Box provisioned before this feature, such as ha1, is never provisioned again while its mark exists, so nobody sets its backups up automatically. A Fleet admin sets them up by hand in its Home Assistant from the values the fleet manager shows, or Resets the Box.
+- A Site's `configuration.yaml` loads packages some other way than the fleet expects, or the Reset script does not load: provisioning leaves the Reset button out, records why in its steps and completes. The fleet manager Reset still works.
 - A person removes the Reset button or the backup location from their Home Assistant: it stays removed. The fleet manager Reset still works, and the stale-backup alert fires.
 
 ## Requirements *(mandatory)*
@@ -121,6 +122,7 @@ Every night the Box copies Home Assistant's configuration into the Site's privat
 - **backup.pre-reset-30d**: The store MUST keep a pre-Reset backup for 30 days, then delete it.
 - **backup.encrypted-per-site**: Every backup in the store MUST be encrypted with its Site's own key, kept in Vault.
 - **backup.own-folder**: Each Site's backups MUST live in its own place in the store, and Home Assistant's Backups page on a Box MUST list only that Site's backups.
+- **backup.folder-survives-rename**: A renamed Site MUST keep its place and its login in the store, and the fleet manager MUST show its backups under its new slug.
 - **backup.own-login**: Each Site MUST reach the store with its own login, which reaches only that Site's backups. Adding a Site MUST need no step in the store, and replacing one Site's login MUST leave the others working.
 - **backup.restore-in-ha**: A person MUST be able to restore any of their Site's backups in the store from Home Assistant's own Backups page.
 - **backup.quota**: The store MUST hold at most 10 GiB for all Sites together; a write past that MUST fail.
