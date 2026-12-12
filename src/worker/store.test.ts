@@ -12,7 +12,7 @@ import {
 	test,
 } from "bun:test";
 
-import { backupStatus } from "#/server/db/schema.server";
+import { backupStatus, siteStatus } from "#/server/db/schema.server";
 import { adminUrl, testDb } from "#/test/db";
 import {
 	FAKE_ADMIN_PASSWORD,
@@ -83,7 +83,10 @@ beforeEach(async () => {
 	store.failListing = null;
 	store.failGets = null;
 	store.answerNext.length = 0;
-	if (adminUrl) await t.db.delete(backupStatus);
+	if (adminUrl) {
+		await t.db.delete(backupStatus);
+		await t.db.delete(siteStatus);
+	}
 });
 
 function settings(password = FAKE_ADMIN_PASSWORD) {
@@ -268,6 +271,35 @@ describe.skipIf(!adminUrl)("pollStore", () => {
 			saved_at: "2026-12-10T08:00:00Z",
 			saved_by: "fleet-admin-1",
 		});
+	});
+
+	test("a renamed Site keeps its store folder: the row carries the Site's slug of today", async () => {
+		const at = new Date("2026-12-12T11:00:00Z");
+		await t.db.insert(siteStatus).values({
+			slug: "sim2",
+			payload: {
+				slug: "sim2",
+				serial: "SIM5070",
+				hostname: "fleet-sim2.example.com",
+				domain: "example.com",
+				host_prefix: "fleet-",
+				follows_default: true,
+				online: true,
+				last_seen: null,
+				run: null,
+				error: null,
+				store_id: "sim1",
+			},
+			changedAt: at,
+			polledAt: at,
+		});
+		haBackup(store.files, "sim1", {
+			name: "Automatic backup 2026.12.2",
+			date: "2026-12-12T02:00:00Z",
+			automatic: true,
+		});
+		await pollStore(t.db, settings(), { now: NOW });
+		expect(Object.keys(await rows())).toEqual(["_golden", "_store", "sim2"]);
 	});
 
 	test("a Site folder that vanished loses its row; the totals stay", async () => {

@@ -436,6 +436,12 @@ export const siteStatus = z.object({
 		.optional(),
 	/** The Box's journal no longer had the cursor: some events were lost before these. */
 	history_gap: z.boolean().optional(),
+	/** The Site's folder in the backup store: the slug it was added with, kept through a rename. */
+	store_id: z
+		.string()
+		.max(63)
+		.regex(/^[a-z0-9-]+$/)
+		.optional(),
 });
 type PolledFields = "events" | "history_cursor" | "history_gap";
 /**

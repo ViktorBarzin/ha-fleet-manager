@@ -28,7 +28,12 @@ import { z } from "zod";
 import type { GoldenInfo } from "#/lib/backups";
 import { SLUG_RE } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
-import { backupStatus, GOLDEN_ROW, STORE_ROW } from "#/server/db/schema.server";
+import {
+	backupStatus,
+	GOLDEN_ROW,
+	STORE_ROW,
+	siteStatus,
+} from "#/server/db/schema.server";
 import type { Db } from "#/server/db.server";
 import { invalidate } from "./notify";
 
@@ -356,6 +361,15 @@ export async function pollStore(
 	const storeBytes =
 		sites.reduce((sum, site) => sum + site.bytes, 0) +
 		goldenFiles.reduce((sum, file) => sum + file.bytes, 0);
+
+	// A store folder is named by the Site's store id, which a rename keeps;
+	// the rows and the metrics are keyed by the Site's slug of today.
+	const bySiteId = new Map<string, string>();
+	for (const row of await db
+		.select({ slug: siteStatus.slug, payload: siteStatus.payload })
+		.from(siteStatus))
+		bySiteId.set(row.payload.store_id ?? row.slug, row.slug);
+	for (const site of sites) site.slug = bySiteId.get(site.slug) ?? site.slug;
 
 	const readAt = options.now;
 	await db.transaction(async (tx) => {
