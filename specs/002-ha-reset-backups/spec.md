@@ -149,7 +149,7 @@ Every night the Box copies Home Assistant's configuration into the Site's privat
 - **golden.never-open**: While provisioning restores the golden backup, the Box's Home Assistant MUST NOT be open to onboarding by anyone, and a failed restore MUST leave it provisioned from a fresh Home Assistant.
 - **golden.existing-unchanged**: Uploading a golden backup MUST NOT change Boxes already provisioned.
 - **config.nightly-export**: A provisioned Box MUST export Home Assistant's configuration to the Site's private repo every night, as one commit when something changed and none otherwise.
-- **config.leaves-out**: The export MUST leave out the database, logs, backups, Home Assistant's login tokens and login store, 2FA secrets, the Site's backup key and `secrets.yaml`, which holds the reset token.
+- **config.leaves-out**: The export MUST leave out the database, logs, backups, Home Assistant's login tokens and login store, 2FA secrets, the Site's backup key, `secrets.yaml`, which holds the reset token, and the marketplace's cache of every repository it lists, which changes on its own.
 - **config.read-only**: The export MUST only read Home Assistant and MUST work while the Box is marked provisioned.
 - **config.failure-shown**: A failed export MUST show in the Box's history with its reason.
 - **provision.site-time-zone**: Provisioning MUST set Home Assistant's time zone to the Site's time zone, so the nightly backup runs at 02:00 site time.

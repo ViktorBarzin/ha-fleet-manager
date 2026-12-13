@@ -36,8 +36,9 @@ Facts marked "source" were read in the Home Assistant 2026.12.2 code installed o
   2. Read `golden/current.json` with the Site login. If it exists, download `golden/<sha256>.tar` to `/var/lib/ha-fleet/golden/` and check its sha256.
   3. Upload it with the authenticated `POST /api/backup/upload?agent_id=hassio.local`. Read `database_included` from `backup/details`, then send `backup/restore` with the golden key and `restore_database` set to match it.
   4. Treat a dropped connection as "restore started", because the Supervisor stops Core mid-call (challenger A: `hassio/backup.py:653-654`). Poll until Core answers again, for up to 45 minutes: the Supervisor may install the golden backup's Core version first. Then delete the uploaded golden backup from the local backups with `backup/delete`, so the Site's Backups page does not list it.
-  5. On any failure before the restore starts, keep the fresh Home Assistant and write `golden_skipped` with the reason (`golden.never-open`).
-  6. Keep `golden.json` on the Box with the sha256 and the owner login until the mark is written, so a rerun after a crash can still sign in.
+  5. Before `backup/restore`, wait up to 15 minutes until `ha jobs info` lists no running `home_assistant_core*` job. On a fresh Core the Supervisor's start job runs on after Core answers as running, and the Supervisor refuses a restore in that time with "Another job is running for job group home_assistant_core". sim2's first golden Reset was refused this way on 2026-12-13. The same wait comes before `http/config/configure`, which asks the Supervisor to restart Core and does not ask again after a refusal.
+  6. On any failure before the restore starts, keep the fresh Home Assistant, delete the uploaded golden backup, and write `golden_skipped` with the reason (`golden.never-open`).
+  7. Keep `golden.json` on the Box with the sha256 and the owner login until the mark is written, so a rerun after a crash can still sign in.
 - **Rationale**: Only Home Assistant itself is restored, not add-ons (source: `backup/onboarding.py:111-114`, the same for the authenticated path). The golden backup carries config and dashboards; add-ons are out of scope.
 
 ## R4. No golden login, session or token survives
