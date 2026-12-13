@@ -557,6 +557,32 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		}
 	}, 10_000);
 
+	test("backup.alert-stale: Requests that poll status after them do not hold back the store read", async () => {
+		const store = startFakeWebdav();
+		try {
+			await t.db.delete(backupStatus);
+			const settings = {
+				url: store.url,
+				adminPassword: FAKE_ADMIN_PASSWORD,
+				quotaBytes: 1000,
+			};
+			const w = worker({}, 300, { store: settings });
+			await w.start();
+			const reads = () =>
+				store.seen.filter((line) => line === "PROPFIND /all/sites/").length;
+			const atStart = reads();
+			// A Run every 100 ms polls status after each, inside the 300 ms interval.
+			for (let i = 0; i < 12; i++) {
+				await queue("run", "site-1");
+				await Bun.sleep(100);
+			}
+			await w.stop();
+			expect(reads() - atStart).toBeGreaterThanOrEqual(2);
+		} finally {
+			store.stop();
+		}
+	}, 10_000);
+
 	test("on its interval the loop also re-reads the domain list", async () => {
 		const w = worker({}, 100);
 		await w.start();

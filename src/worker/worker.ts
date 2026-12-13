@@ -133,7 +133,6 @@ export function createWorker(config: WorkerConfig) {
 	}
 
 	async function pollStatus(): Promise<void> {
-		nextPoll = Date.now() + statusIntervalMs;
 		const cursors = await historyCursors(config.db);
 		const result = await cli(
 			statusInvocation(config.bin, cursors),
@@ -310,7 +309,10 @@ export function createWorker(config: WorkerConfig) {
 
 	async function run(): Promise<void> {
 		while (!stopping) {
+			// Only this timed tick moves nextPoll: a status poll after a
+			// Request must not hold back the store and domain list reads.
 			if (Date.now() >= nextPoll) {
+				nextPoll = Date.now() + statusIntervalMs;
 				await guarded("status poll", pollStatus);
 				// The CLI is a second writer: re-read what it may have changed.
 				await guarded("domain list", refreshDomains);
@@ -335,6 +337,7 @@ export function createWorker(config: WorkerConfig) {
 				log.warning("requests left running by a stopped worker failed", {
 					count: orphans,
 				});
+			nextPoll = Date.now() + statusIntervalMs;
 			await guarded("domain list", refreshDomains);
 			await guarded("status poll", pollStatus);
 			await guarded("store poll", readStore);
