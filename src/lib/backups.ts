@@ -16,10 +16,10 @@ export interface GoldenInfo {
 /**
  * The backup settings provisioning gives every Home Assistant
  * (backup.set-at-provisioning), in the words of Home Assistant's backup
- * settings page: a full backup (backup.nightly-full).
+ * settings page: a full backup (backup.weekly-full).
  */
 export const BACKUP_SETTINGS =
-	"Every day at 02:00 Site time, keep 7. Back up Home Assistant settings, history, all add-ons and the folders Share, SSL and Local add-ons. Media is left out for size. Encrypted with the backup key.";
+	"Every Sunday at 02:00 Site time, keep 4. Back up Home Assistant settings, history, all add-ons and the folders Share, SSL and Local add-ons. Media is left out for size. Encrypted with the backup key.";
 
 /**
  * How a Box gets the settings above. Home Assistant's backup settings page

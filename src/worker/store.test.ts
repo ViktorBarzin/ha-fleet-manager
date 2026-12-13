@@ -35,14 +35,14 @@ function backup(
 }
 
 describe("backupsToPrune", () => {
-	test("backup.keeps-seven: keeps the 7 newest nightly backups, whichever instance made them, and never one made by hand", () => {
-		const nightly = Array.from({ length: 9 }, (_, i) =>
-			backup(`n${i}`, "nightly", i),
+	test("backup.keeps-four: keeps the 4 newest weekly backups, whichever instance made them, and never one made by hand", () => {
+		const weekly = Array.from({ length: 6 }, (_, i) =>
+			backup(`w${i}`, "weekly", i * 7),
 		);
 		const byHand = backup("hand", "by-hand", 100);
 		// Out of order on purpose: the store lists by name, not by date.
-		const pruned = backupsToPrune([byHand, ...nightly.reverse()], NOW);
-		expect(pruned.map((b) => b.base).sort()).toEqual(["n7", "n8"]);
+		const pruned = backupsToPrune([byHand, ...weekly.reverse()], NOW);
+		expect(pruned.map((b) => b.base).sort()).toEqual(["w4", "w5"]);
 	});
 
 	test("backup.pre-reset-30d: deletes a pre-Reset backup older than 30 days and keeps a newer one", () => {
@@ -57,11 +57,11 @@ describe("backupsToPrune", () => {
 		expect(pruned.map((b) => b.base)).toEqual(["old"]);
 	});
 
-	test("backup.keeps-seven: 7 or fewer nightly backups are all kept", () => {
-		const nightly = Array.from({ length: 7 }, (_, i) =>
-			backup(`n${i}`, "nightly", i * 10),
+	test("backup.keeps-four: 4 or fewer weekly backups are all kept", () => {
+		const weekly = Array.from({ length: 4 }, (_, i) =>
+			backup(`w${i}`, "weekly", i * 7),
 		);
-		expect(backupsToPrune(nightly, NOW)).toEqual([]);
+		expect(backupsToPrune(weekly, NOW)).toEqual([]);
 	});
 });
 
@@ -121,14 +121,14 @@ function golden(made_at?: string) {
 }
 
 describe.skipIf(!adminUrl)("pollStore", () => {
-	test("backup.keeps-seven, backup.pre-reset-30d: prunes each Site's folder, then stores sizes, newest backups, totals and the golden backup", async () => {
-		const nightly = Array.from({ length: 8 }, (_, i) =>
+	test("backup.keeps-four, backup.pre-reset-30d: prunes each Site's folder, then stores sizes, newest backups, totals and the golden backup", async () => {
+		const weekly = Array.from({ length: 8 }, (_, i) =>
 			haBackup(store.files, "sim1", {
 				name: "Automatic backup 2026.12.2",
 				date: new Date(NOW.getTime() - (i + 1) * DAY).toISOString(),
 				automatic: true,
-				// The oldest two from the instance before a Reset.
-				instance: i >= 6 ? "instance-old" : "instance-new",
+				// The oldest five from the instance before a Reset: one of them stays.
+				instance: i >= 3 ? "instance-old" : "instance-new",
 			}),
 		);
 		const oldPreReset = haBackup(store.files, "sim1", {
@@ -159,9 +159,11 @@ describe.skipIf(!adminUrl)("pollStore", () => {
 		const result = await pollStore(t.db, settings(), { now: NOW });
 
 		expect(result.deleted.sort()).toEqual(
-			[nightly[7], oldPreReset].map((base) => `sites/sim1/${base}`).sort(),
+			[...weekly.slice(4), oldPreReset]
+				.map((base) => `sites/sim1/${base}`)
+				.sort(),
 		);
-		for (const base of [nightly[7], oldPreReset]) {
+		for (const base of [...weekly.slice(4), oldPreReset]) {
 			expect(store.files.has(`sites/sim1/${base}.tar`)).toBe(false);
 			expect(store.files.has(`sites/sim1/${base}.metadata.json`)).toBe(false);
 		}
@@ -226,7 +228,7 @@ describe.skipIf(!adminUrl)("pollStore", () => {
 			date: "2026-12-12T02:00:00Z",
 			automatic: true,
 		});
-		// A Pre-Reset upload cut off two days ago, and a nightly one under way.
+		// A Pre-Reset upload cut off two days ago, and a weekly one under way.
 		const cutOff =
 			"sites/sim1/Pre-Reset_2026-12-10T09:30:00Z_2026-12-10_09.30_00000000.tar";
 		const uploading =
