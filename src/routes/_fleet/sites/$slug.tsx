@@ -1,14 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import {
+	createFileRoute,
+	Link,
+	useLocation,
+	useNavigate,
+} from "@tanstack/react-router";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import { BoxGuardAndHistory } from "#/components/box-history";
+import {
+	BlockedNow,
+	History,
+	NeverBlocked,
+	useBoxHistory,
+} from "#/components/box-history";
 import { BoxDomainFields } from "#/components/domain-picker";
 import {
+	Badge,
 	BoxWarnings,
 	ErrorNote,
-	Online,
 	Queued,
 	RequestStateBadge,
 	RunResult,
@@ -16,8 +26,8 @@ import {
 	When,
 } from "#/components/fleet";
 import { ProfileField } from "#/components/profile-field";
-import { ResetSection } from "#/components/reset";
-import { SitePhotoCard } from "#/components/site-photo";
+import { ResetSection, useResetState } from "#/components/reset";
+import { SitePhotoCard, SiteThumb } from "#/components/site-photo";
 import {
 	RenameCard,
 	RenameNotice,
@@ -30,6 +40,7 @@ import { BACKUP_SETTINGS, STORE_SETUP_HINT } from "#/lib/backups";
 import { canMoveBox, hostname } from "#/lib/domains";
 import {
 	APPLY_HINT,
+	boxWarnings,
 	type DomainChoice,
 	enrollInput,
 	kindLabel,
@@ -45,12 +56,14 @@ import {
 } from "#/lib/progress";
 import { fleetKeys } from "#/lib/query-keys";
 import { renamePair } from "#/lib/rename";
+import { type ResetAboveTabs, resetAboveTabs } from "#/lib/reset";
 import {
 	lockedReport,
 	PCR_MEANINGS,
 	type Stage,
 	siteStage,
 } from "#/lib/stages";
+import { cn } from "#/lib/utils";
 import {
 	dropPlan,
 	enrollPlanned,
@@ -67,8 +80,24 @@ import {
 } from "#/server/fleet.functions";
 import type { DomainListView } from "#/server/fleet.server";
 
-/** One Site: its status, actions, blocked devices, history, logins, enrollment events and Requests. */
+const TABS = [
+	{ id: "overview", label: "Overview" },
+	{ id: "activity", label: "Activity" },
+	{ id: "settings", label: "Settings" },
+] as const;
+type Tab = (typeof TABS)[number]["id"];
+
+/**
+ * One Site (page.header, page.tabs): a header that says whether the Box is
+ * fine and holds the everyday buttons, then three tabs. Overview shows what
+ * needs attention and the latest events, Activity every event and Request,
+ * Settings the rare changes. The tab is in the URL, so a link opens it.
+ */
 export const Route = createFileRoute("/_fleet/sites/$slug")({
+	validateSearch: (search: Record<string, unknown>): { tab?: Tab } => {
+		const tab = TABS.find((t) => t.id === search.tab)?.id;
+		return tab === undefined || tab === "overview" ? {} : { tab };
+	},
 	component: SitePage,
 });
 
@@ -76,6 +105,7 @@ const headers = () => ({ [CLIENT_ID_HEADER]: clientId() });
 
 function SitePage() {
 	const { slug } = Route.useParams();
+	const tab = Route.useSearch().tab ?? "overview";
 	const page = useQuery({
 		queryKey: fleetKeys.site(slug),
 		queryFn: () => getSitePage({ data: { slug } }),
@@ -93,23 +123,17 @@ function SitePage() {
 		},
 	});
 	const { rename, follow } = useSiteRename(slug);
-	const [queued, setQueued] = useState<string | null>(null);
-	const action = useMutation({
-		mutationFn: async (what: "run" | "rotate") => {
-			if (what === "run") await runNow({ data: { slug }, headers: headers() });
-			if (what === "rotate")
-				await rotateTunnel({ data: { slug }, headers: headers() });
-			return what;
-		},
-		onSuccess: (what) =>
-			setQueued(what === "run" ? "Apply queued." : "Rotation queued."),
-	});
+	const lastReset = useResetState(slug).data ?? null;
 
 	if (page.isPending)
 		return <p className="text-muted-foreground">Loading...</p>;
 	if (page.isError) return <ErrorNote error={page.error} />;
 	const { site, plan, enroll, history, photo } = page.data;
 	const status = site?.status;
+	const resetShown = resetAboveTabs(
+		lastReset,
+		status?.run?.result === "ok" ? status.run.finished_at : null,
+	);
 	const boot = events.data?.ok ? events.data : null;
 	const now = new Date();
 	const progress = installProgress(boot?.events ?? null, now);
@@ -122,18 +146,22 @@ function SitePage() {
 		status: status ?? null,
 		polledAt: site?.polledAt ?? null,
 	});
+	const live = stage.steps.every((step) => step.done);
 	const locked = stage.locked ? (
-		<LockedNotice events={boot?.events ?? null} />
+		<>
+			<LockedNotice events={boot?.events ?? null} />
+			<RecoveryKey slug={slug} />
+		</>
 	) : null;
-	const header = (
-		<div className="flex flex-wrap items-baseline gap-3">
-			<Link to="/" className="text-sm text-muted-foreground underline">
-				Fleet
-			</Link>
-			<h2 className="text-lg font-semibold" data-testid="site-slug">
-				{slug}
-			</h2>
-		</div>
+	const back = (
+		<Link to="/" className="self-start text-sm text-muted-foreground underline">
+			Fleet
+		</Link>
+	);
+	const title = (
+		<h2 className="text-xl font-semibold" data-testid="site-slug">
+			{slug}
+		</h2>
 	);
 	const renameNotice = (
 		<RenameNotice
@@ -153,7 +181,8 @@ function SitePage() {
 	if (!status && !plan)
 		return (
 			<main className="flex flex-col gap-4">
-				{header}
+				{back}
+				{title}
 				{renameNotice}
 				{renamedAway || rename?.to === slug ? null : (
 					<p className="text-sm text-muted-foreground" data-testid="no-site">
@@ -169,98 +198,396 @@ function SitePage() {
 	if (!status && plan)
 		return (
 			<main className="flex flex-col gap-4">
-				{header}
+				{back}
+				<div className="flex items-center gap-3">
+					<SiteThumb slug={slug} version={photo ?? undefined} />
+					{title}
+				</div>
 				{renameNotice}
 				<Progress stage={stage} progress={progress} />
 				{locked}
-				{stage.locked ? <RecoveryKey slug={slug} /> : null}
 				<PlanSection plan={plan} />
 				<SitePhotoCard slug={slug} version={photo} />
 				<RequestList history={history} />
 			</main>
 		);
 
+	if (!status) return null;
 	return (
 		<main className="flex flex-col gap-4">
-			{header}
-
+			{back}
+			<SiteHeader
+				slug={slug}
+				status={status}
+				stage={stage}
+				reset={resetShown}
+				photo={photo}
+				title={title}
+			/>
 			{renameNotice}
-
-			<Progress stage={stage} progress={progress} />
-
 			{locked}
+			{/* Home Assistant is down while a Reset runs: show it before the tabs. */}
+			{resetShown ? <ResetSection slug={slug} online={status.online} /> : null}
 
-			<Section title="Status">
-				<BoxWarnings run={status?.run ?? null} />
-				{status ? (
-					<dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-sm">
-						<dt className="text-muted-foreground">Service tag</dt>
-						<dd className="font-mono">{status.serial}</dd>
-						<dt className="text-muted-foreground">VPN</dt>
-						<dd className="flex items-center gap-2">
-							<Online online={status.online} />
+			<nav
+				aria-label="Site sections"
+				className="flex gap-1 border-b"
+				data-testid="site-tabs"
+			>
+				{TABS.map((t) => (
+					<Link
+						key={t.id}
+						to="/sites/$slug"
+						params={{ slug }}
+						search={t.id === "overview" ? {} : { tab: t.id }}
+						aria-current={t.id === tab ? "page" : undefined}
+						className={cn(
+							"-mb-px border-b-2 px-3 py-2 text-sm font-medium",
+							t.id === tab
+								? "border-foreground"
+								: "border-transparent text-muted-foreground hover:text-foreground",
+						)}
+					>
+						{t.label}
+					</Link>
+				))}
+			</nav>
+
+			{tab === "overview" ? (
+				<>
+					{live && stage.log === null ? null : (
+						<Progress stage={stage} progress={progress} />
+					)}
+					<GuardAndHistory
+						slug={slug}
+						part="overview"
+						calm={
+							stage.state === "done" &&
+							resetShown === null &&
+							!stage.locked &&
+							boxWarnings(status.run).length === 0 &&
+							!status.error
+						}
+					/>
+				</>
+			) : null}
+
+			{tab === "activity" ? (
+				<>
+					<GuardAndHistory slug={slug} part="activity" />
+					<RequestList history={history} limit={10} />
+					<InstallLog events={events} />
+				</>
+			) : null}
+
+			{tab === "settings" ? (
+				<>
+					<SitePhotoCard slug={slug} version={photo} />
+					<DomainCard slug={slug} status={status} />
+					<BoxCard status={status} />
+					<GuardAndHistory slug={slug} part="settings" />
+					<details className="group" data-testid="rarely-needed">
+						<summary className="cursor-pointer rounded-lg border px-4 py-3 text-sm group-open:mb-4">
+							<span className="font-semibold">Rarely needed</span>
 							<span className="text-muted-foreground">
-								last seen <When iso={status.last_seen} />
+								: Recovery key, tunnel, Reset, Rename, Remove
 							</span>
-						</dd>
-						<dt className="text-muted-foreground">Last apply</dt>
-						<dd>
-							<RunResult run={status.run} />
-						</dd>
-						<dt className="text-muted-foreground">Release</dt>
-						<dd className="font-mono" title={status.run?.release ?? ""}>
-							{shortRelease(status.run?.release) || "none"}
-						</dd>
-						<dt className="text-muted-foreground">HA version</dt>
-						<dd>{status.run?.ha_version ?? "unknown"}</dd>
-						{status.error ? (
-							<>
-								<dt className="text-muted-foreground">Status error</dt>
-								<dd className="text-destructive">{status.error}</dd>
-							</>
-						) : null}
-					</dl>
-				) : (
-					<p className="text-sm text-muted-foreground">
-						No status yet. The worker polls every 10 minutes.
-					</p>
-				)}
-				<div className="flex flex-wrap gap-2">
-					<Button
-						onClick={() => action.mutate("run")}
-						disabled={action.isPending}
-						title={APPLY_HINT}
-					>
-						Apply config now
-					</Button>
-					<Button
-						variant="outline"
-						onClick={() => action.mutate("rotate")}
-						disabled={action.isPending}
-					>
-						Rotate tunnel
-					</Button>
+						</summary>
+						<div className="flex flex-col gap-4">
+							{stage.locked ? null : <RecoveryKey slug={slug} />}
+							<TunnelCard slug={slug} />
+							{resetShown ? null : (
+								<ResetSection slug={slug} online={status.online} />
+							)}
+							<RenameCard slug={slug} rename={rename} follow={follow} />
+							<RemoveSite slug={slug} online={status.online} />
+						</div>
+					</details>
+				</>
+			) : null}
+		</main>
+	);
+}
+
+/**
+ * The top of an enrolled Site's page: its photo, name and address, one line
+ * that says whether it is fine, its warnings, and the two everyday buttons.
+ * Show logins opens the logins right here.
+ */
+function SiteHeader({
+	slug,
+	status,
+	stage,
+	reset,
+	photo,
+	title,
+}: {
+	slug: string;
+	status: SiteStatus;
+	stage: Stage;
+	/** The phase of a Reset shown above the tabs: it says more than the Stage. */
+	reset: ResetAboveTabs | null;
+	photo: number | null;
+	title: React.ReactNode;
+}) {
+	const [queued, setQueued] = useState(false);
+	// The note and the disabled button last two minutes, then a second apply is allowed.
+	useEffect(() => {
+		if (!queued) return;
+		const timer = setTimeout(() => setQueued(false), 120_000);
+		return () => clearTimeout(timer);
+	}, [queued]);
+	const run = useMutation({
+		mutationFn: () => runNow({ data: { slug }, headers: headers() }),
+		onSuccess: () => setQueued(true),
+	});
+	// A fresh sign-in comes back to this tab.
+	const here = useLocation({ select: (location) => location.href });
+	const [logins, setLogins] = useState<LoginsAnswer | null>(null);
+	const reveal = useMutation({
+		mutationFn: () =>
+			showLogins({
+				data: { slug, returnTo: here },
+				headers: headers(),
+			}),
+		onSuccess: setLogins,
+	});
+	return (
+		<section
+			className="relative flex flex-col gap-3 rounded-lg border p-4"
+			data-testid="site-header"
+		>
+			<div className="flex items-start gap-3 sm:pr-72">
+				{photo === null ? null : <SiteThumb slug={slug} version={photo} />}
+				<div className="flex min-w-0 flex-col gap-1">
+					{title}
+					{status.hostname ? (
+						<a
+							href={`https://${status.hostname}`}
+							target="_blank"
+							rel="noreferrer"
+							className="break-all text-sm underline"
+							data-testid="site-address"
+						>
+							{status.hostname}
+						</a>
+					) : null}
 				</div>
-				<p className="text-xs text-muted-foreground">{APPLY_HINT}</p>
-				{queued ? (
-					<output className="text-sm text-muted-foreground">{queued}</output>
+			</div>
+			<div className="flex flex-col gap-1 text-sm" data-testid="site-health">
+				<span className="flex flex-wrap items-center gap-2">
+					{reset ? (
+						<>
+							<Badge kind={RESET_HEALTH[reset].tone} testId="stage-title">
+								{RESET_HEALTH[reset].title}
+							</Badge>
+							<span>
+								{RESET_HEALTH[reset].detail}
+								{status.online ? "" : " The Box is offline."}
+							</span>
+						</>
+					) : (
+						<>
+							<Badge kind={STAGE_TONE[stage.state]} testId="stage-title">
+								{stage.title}
+							</Badge>
+							<span>{stage.detail}</span>
+						</>
+					)}
+				</span>
+				<span className="text-muted-foreground">
+					Last seen <When iso={status.last_seen} />
+					{status.run?.ha_version
+						? `, Home Assistant ${status.run.ha_version}`
+						: null}
+				</span>
+				<BoxWarnings run={status.run} />
+				{status.error ? (
+					<span className="text-destructive" data-testid="status-error">
+						The last status check could not read the Box: {status.error}
+					</span>
 				) : null}
-				<ErrorNote error={action.error} />
-			</Section>
+			</div>
+			{/* Under the health line on a phone, top right on a wider screen. */}
+			<div className="flex flex-wrap gap-2 sm:absolute sm:top-4 sm:right-4">
+				<Button
+					onClick={() => (logins ? setLogins(null) : reveal.mutate())}
+					disabled={reveal.isPending}
+					className="flex-1 sm:flex-none"
+				>
+					{logins ? "Hide logins" : "Show logins"}
+				</Button>
+				<Button
+					variant="outline"
+					onClick={() => run.mutate()}
+					disabled={run.isPending || queued}
+					title={APPLY_HINT}
+					className="flex-1 sm:flex-none"
+				>
+					Apply config now
+				</Button>
+			</div>
+			{queued ? (
+				<output className="text-sm text-muted-foreground" data-testid="queued">
+					{status.online
+						? "Apply queued. The Box applies the config within a few minutes."
+						: "Apply queued. The Box applies the config once it is back online."}{" "}
+					<Link to="/history" className="underline">
+						Follow it in History
+					</Link>
+					.
+				</output>
+			) : null}
+			<ErrorNote error={run.error ?? reveal.error} />
+			{logins ? <LoginsPanel answer={logins} /> : null}
+		</section>
+	);
+}
 
-			{status ? <ResetSection slug={slug} online={status.online} /> : null}
+/** The header's line while a Reset shows above the tabs. */
+const RESET_HEALTH: Record<
+	ResetAboveTabs,
+	{ tone: "busy" | "bad"; title: string; detail: string }
+> = {
+	queued: {
+		tone: "busy",
+		title: "Reset queued",
+		detail: "Home Assistant goes down when the Box starts the Reset.",
+	},
+	running: {
+		tone: "busy",
+		title: "Resetting",
+		detail: "Home Assistant is down until the Reset finishes.",
+	},
+	stalled: {
+		tone: "bad",
+		title: "Reset gave no result",
+		detail: "Home Assistant may be down. The Reset below says more.",
+	},
+	provision_failed: {
+		tone: "bad",
+		title: "Reset failed",
+		detail: "Home Assistant may be down. The Reset below says more.",
+	},
+};
 
-			<SitePhotoCard slug={slug} version={photo} />
+const STAGE_TONE = {
+	done: "good",
+	problem: "bad",
+	working: "busy",
+	waiting: "quiet",
+} as const satisfies Record<Stage["state"], "good" | "bad" | "busy" | "quiet">;
 
-			{status ? <DomainCard slug={slug} status={status} /> : null}
+/** The guard and history parts each tab shows, from one query. */
+function GuardAndHistory({
+	slug,
+	part,
+	calm = false,
+}: {
+	slug: string;
+	part: "overview" | "activity" | "settings";
+	/** The Site is Live with no Reset and no Lock: say so when nothing is blocked either. */
+	calm?: boolean;
+}) {
+	const history = useBoxHistory(slug);
+	if (history.isPending)
+		return <p className="text-sm text-muted-foreground">Loading...</p>;
+	if (history.isError) return <ErrorNote error={history.error} />;
+	const view = history.data;
+	if (part === "settings") return <NeverBlocked slug={slug} view={view} />;
+	if (part === "activity")
+		return <History events={view.events} polledAt={view.polledAt} />;
+	const blocked = (view.blocked?.length ?? 0) > 0;
+	return (
+		<>
+			{calm && !blocked ? (
+				<p className="text-sm text-muted-foreground" data-testid="all-well">
+					Nothing needs attention.
+				</p>
+			) : null}
+			<BlockedNow slug={slug} view={view} />
+			<History
+				events={view.events}
+				polledAt={view.polledAt}
+				limit={5}
+				more={
+					view.events.length > 5 ? (
+						<Link
+							to="/sites/$slug"
+							params={{ slug }}
+							search={{ tab: "activity" }}
+							className="text-sm underline"
+						>
+							All events
+						</Link>
+					) : null
+				}
+			/>
+		</>
+	);
+}
 
-			<BoxGuardAndHistory slug={slug} />
+/** The Box's facts the header does not show, for the Settings tab. */
+function BoxCard({ status }: { status: SiteStatus }) {
+	return (
+		<Section title="Box">
+			<dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-sm">
+				<dt className="text-muted-foreground">Service tag</dt>
+				<dd className="font-mono">{status.serial}</dd>
+				<dt className="text-muted-foreground">Last apply</dt>
+				<dd>
+					<RunResult run={status.run} />
+				</dd>
+				<dt className="text-muted-foreground">Release</dt>
+				<dd className="font-mono" title={status.run?.release ?? ""}>
+					{shortRelease(status.run?.release) || "none"}
+				</dd>
+			</dl>
+		</Section>
+	);
+}
 
-			<Logins slug={slug} />
+/** The tunnel's Rotation: a new secret, needed only when the old one may have leaked. */
+function TunnelCard({ slug }: { slug: string }) {
+	const rotate = useMutation({
+		mutationFn: () => rotateTunnel({ data: { slug }, headers: headers() }),
+	});
+	return (
+		<Section
+			title="Tunnel"
+			actions={
+				<Button
+					variant="outline"
+					size="sm"
+					onClick={() => rotate.mutate()}
+					disabled={rotate.isPending || rotate.isSuccess}
+				>
+					Rotate tunnel
+				</Button>
+			}
+		>
+			<p className="text-sm text-muted-foreground">
+				Gives the Box's tunnel a new secret. Needed only when the old one may
+				have leaked.
+			</p>
+			{rotate.isSuccess ? <Queued text="Rotation queued." /> : null}
+			<ErrorNote error={rotate.error} />
+		</Section>
+	);
+}
 
-			<RecoveryKey slug={slug} />
+type EventsQuery = ReturnType<
+	typeof useQuery<Awaited<ReturnType<typeof getSiteEvents>>>
+>;
 
-			<Section title="Enrollment events">
+/** The boot server's raw events, closed by default: they matter when an install fails. */
+function InstallLog({ events }: { events: EventsQuery }) {
+	return (
+		<details className="rounded-lg border p-4" data-testid="install-log">
+			<summary className="cursor-pointer text-base font-semibold">
+				Install log
+			</summary>
+			<div className="mt-3">
 				{events.isPending ? (
 					<p className="text-sm text-muted-foreground">Loading...</p>
 				) : events.isError ? (
@@ -272,7 +599,7 @@ function SitePage() {
 				) : (
 					<ul className="flex flex-col gap-1 text-sm">
 						{events.data.events.map((event) => (
-							<li key={event.id} className="flex flex-wrap gap-3">
+							<li key={event.id} className="flex flex-wrap gap-x-3">
 								<span className="w-28 text-muted-foreground">
 									<When iso={event.at} />
 								</span>
@@ -286,34 +613,36 @@ function SitePage() {
 						))}
 					</ul>
 				)}
-			</Section>
-
-			<RequestList history={history} />
-
-			<RenameCard slug={slug} rename={rename} follow={follow} />
-
-			<RemoveSite slug={slug} />
-		</main>
+			</div>
+		</details>
 	);
 }
 
 /** Where the Box is reached, and a move to its own domain or back to the fleet default. */
 function DomainCard({ slug, status }: { slug: string; status: SiteStatus }) {
+	const [open, setOpen] = useState(false);
 	const domains = useQuery({
 		queryKey: fleetKeys.domains,
 		queryFn: () => getDomains(),
+		enabled: open,
 	});
 	return (
-		<Section title="Domain">
-			<dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5 text-sm">
-				<dt className="text-muted-foreground">Hostname</dt>
-				<dd data-testid="box-hostname">{status.hostname || "none yet"}</dd>
-				<dt className="text-muted-foreground">Follows</dt>
-				<dd data-testid="box-follows">
-					{status.follows_default ? "the fleet default" : "its own domain"}
-				</dd>
-			</dl>
-			{domains.isPending ? (
+		<Section
+			title="Address"
+			actions={
+				open ? null : (
+					<Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+						Change address
+					</Button>
+				)
+			}
+		>
+			<p className="text-sm" data-testid="box-follows">
+				{status.follows_default
+					? "The Box follows the fleet default domain."
+					: "The Box has its own domain."}
+			</p>
+			{!open ? null : domains.isPending ? (
 				<p className="text-sm text-muted-foreground">Loading...</p>
 			) : domains.isError ? (
 				<ErrorNote error={domains.error} />
@@ -392,37 +721,14 @@ function MoveBox({
 
 type LoginsAnswer = Awaited<ReturnType<typeof showLogins>>;
 
-function Logins({ slug }: { slug: string }) {
-	const [answer, setAnswer] = useState<LoginsAnswer | null>(null);
-	const reveal = useMutation({
-		mutationFn: () =>
-			showLogins({
-				data: { slug, returnTo: `/sites/${slug}` },
-				headers: headers(),
-			}),
-		onSuccess: setAnswer,
-	});
+/** What Show logins revealed: the logins, or why they are not shown. */
+function LoginsPanel({ answer }: { answer: LoginsAnswer }) {
 	return (
-		<Section
-			title="Logins"
-			actions={
-				<Button
-					variant="outline"
-					size="sm"
-					onClick={() => reveal.mutate()}
-					disabled={reveal.isPending}
-				>
-					Show logins
-				</Button>
-			}
-		>
-			<p className="text-sm text-muted-foreground">
-				The Site's HA admin login, its Installer login, the Box's console login,
-				and the Site's backup store login and backup key. Showing them needs a
-				sign-in within the last 10 minutes, and each time is recorded.
-			</p>
-			<ErrorNote error={reveal.error} />
-			{answer?.kind === "sign-in-again" ? (
+		<>
+			{answer.kind === "done" ? (
+				<p className="text-xs text-muted-foreground">Each view is recorded.</p>
+			) : null}
+			{answer.kind === "sign-in-again" ? (
 				<p className="text-sm" data-testid="sign-in-again">
 					Your sign-in is older than 10 minutes.{" "}
 					<a href={answer.url} className="underline">
@@ -430,9 +736,9 @@ function Logins({ slug }: { slug: string }) {
 					</a>{" "}
 					to see the logins.
 				</p>
-			) : answer?.kind === "unavailable" ? (
+			) : answer.kind === "unavailable" ? (
 				<p className="text-sm text-muted-foreground">{answer.reason}</p>
-			) : answer?.kind === "done" ? (
+			) : answer.kind === "done" ? (
 				<div className="grid gap-3 sm:grid-cols-2" data-testid="logins">
 					{answer.logins.map((login) => (
 						<div
@@ -508,12 +814,9 @@ function Logins({ slug }: { slug: string }) {
 							No backup store login for this Site yet.
 						</p>
 					)}
-					<p className="text-xs text-muted-foreground sm:col-span-2">
-						Home Assistant at https://{answer.hostname}
-					</p>
 				</div>
 			) : null}
-		</Section>
+		</>
 	);
 }
 
@@ -567,11 +870,12 @@ type RecoveryAnswer = Awaited<ReturnType<typeof showRecoveryKey>>;
 
 /** The Recovery key of the Box's current Service tag, for a person at a Locked Box. */
 function RecoveryKey({ slug }: { slug: string }) {
+	const here = useLocation({ select: (location) => location.href });
 	const [answer, setAnswer] = useState<RecoveryAnswer | null>(null);
 	const reveal = useMutation({
 		mutationFn: () =>
 			showRecoveryKey({
-				data: { slug, returnTo: `/sites/${slug}` },
+				data: { slug, returnTo: here },
 				headers: headers(),
 			}),
 		onSuccess: setAnswer,
@@ -591,8 +895,7 @@ function RecoveryKey({ slug }: { slug: string }) {
 			}
 		>
 			<p className="text-sm text-muted-foreground">
-				The key a person types at the Box when it is Locked, for Recovery.
-				Showing it needs a sign-in within the last 10 minutes, and each time is
+				The key a person types at the Box when it is Locked. Each view is
 				recorded.
 			</p>
 			<ErrorNote error={reveal.error} />
@@ -629,49 +932,68 @@ function RecoveryKey({ slug }: { slug: string }) {
 	);
 }
 
-function RemoveSite({ slug }: { slug: string }) {
+function RemoveSite({ slug, online }: { slug: string; online: boolean }) {
+	const [open, setOpen] = useState(false);
 	const [typed, setTyped] = useState("");
 	const remove = useMutation({
 		mutationFn: () =>
 			removeSite({ data: { slug, confirm: typed }, headers: headers() }),
 	});
 	return (
-		<Section title="Remove this Site">
-			<p className="text-sm">
-				<strong>Power the Box off first.</strong> Removal deletes the Site's
-				tunnel, VPN access, secrets and site repo. It is refused while the Box
-				is online on the VPN. To bring the Site back, enroll it again.
+		<Section
+			title="Remove this Site"
+			actions={
+				open ? null : (
+					<Button
+						variant="outline"
+						size="sm"
+						disabled={online}
+						onClick={() => setOpen(true)}
+					>
+						Remove
+					</Button>
+				)
+			}
+		>
+			<p className="text-sm text-muted-foreground">
+				{online
+					? "Power the Box off first: removal is refused while the Box is online."
+					: "Deletes the Site from the fleet."}
 			</p>
-			<div className="flex flex-wrap items-center gap-2">
-				<Input
-					aria-label="Type the slug to confirm"
-					placeholder={`Type ${slug} to confirm`}
-					value={typed}
-					onChange={(event) => setTyped(event.target.value)}
-					className="max-w-xs"
-				/>
-				<Button
-					variant="destructive"
-					disabled={typed !== slug || remove.isPending || remove.isSuccess}
-					onClick={() => remove.mutate()}
-				>
-					Remove {slug}
-				</Button>
-			</div>
-			{remove.isSuccess ? (
-				<output className="text-sm text-muted-foreground">
-					Removal queued. Follow it in History.
-				</output>
+			{open ? (
+				<p className="text-sm">
+					Removal deletes the Site's tunnel, VPN access, secrets and site repo.
+					To bring the Site back, enroll it again.
+				</p>
 			) : null}
+			{open ? (
+				<div className="flex flex-wrap items-center gap-2">
+					<Input
+						aria-label="Type the slug to confirm"
+						placeholder={`Type ${slug} to confirm`}
+						value={typed}
+						onChange={(event) => setTyped(event.target.value)}
+						className="max-w-xs"
+					/>
+					<Button
+						variant="destructive"
+						disabled={typed !== slug || remove.isPending || remove.isSuccess}
+						onClick={() => remove.mutate()}
+					>
+						Remove {slug}
+					</Button>
+				</div>
+			) : null}
+			{remove.isSuccess ? <Queued text="Removal queued." /> : null}
 			<ErrorNote error={remove.error} />
 		</Section>
 	);
 }
 
-type History = Awaited<ReturnType<typeof getSitePage>>["history"];
+type RequestHistory = Awaited<ReturnType<typeof getSitePage>>["history"];
 
 /** Both slugs of a rename Request: the Site's history keeps them (rename.recorded). */
-function RenameSlugs({ request }: { request: History[number] }) {
+function RenameSlugs({ request }: { request: RequestHistory[number] }) {
 	const pair = renamePair(request);
 	if (pair === null) return null;
 	return (
@@ -681,14 +1003,20 @@ function RenameSlugs({ request }: { request: History[number] }) {
 	);
 }
 
-function RequestList({ history }: { history: History }) {
+function RequestList({
+	history,
+	limit,
+}: {
+	history: RequestHistory;
+	limit?: number;
+}) {
 	return (
 		<Section title="Requests">
 			{history.length === 0 ? (
 				<p className="text-sm text-muted-foreground">None yet.</p>
 			) : (
 				<ul className="flex flex-col gap-1 text-sm">
-					{history.map((r) => (
+					{history.slice(0, limit).map((r) => (
 						<li key={r.id} className="flex flex-wrap items-center gap-3">
 							<span className="w-28 text-muted-foreground">
 								<When iso={r.createdAt} />

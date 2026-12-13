@@ -6,6 +6,7 @@ import {
 	call,
 	collectErrors,
 	finishRequests,
+	openRarelyNeeded,
 	poll,
 	seedEvents,
 	seedSite,
@@ -44,13 +45,15 @@ test("rename.request, rename.slug-rules, rename.slug-free, rename.old-page, rena
 			clock_set: true,
 		},
 	]);
-	const page = await signedInPage(browser, who, "/sites/site-a");
+	const page = await signedInPage(browser, who, "/sites/site-a?tab=settings");
+	await openRarelyNeeded(page);
 	const errors = collectErrors(page);
-	const to = page.getByLabel("New slug");
+	const to = page.getByLabel("New name");
 	const confirm = page.getByLabel("Type site-a to confirm");
 	const rename = page.getByRole("button", { name: "Rename", exact: true });
 	const refusal = page.getByTestId("rename-to-error");
 
+	await rename.click();
 	await to.fill("Bad_Name");
 	await expect(refusal).toHaveText(
 		"The new slug takes 2 to 31 characters: a-z, 0-9 and -, starting with a letter or digit.",
@@ -111,6 +114,10 @@ test("rename.request, rename.slug-rules, rename.slug-free, rename.old-page, rena
 	await expect(page).toHaveURL(/\/sites\/site-c$/);
 	await expect(page.getByTestId("site-slug")).toHaveText("site-c");
 	await expect(page.getByText("The power was cut.")).toBeVisible();
+	await page
+		.getByTestId("site-tabs")
+		.getByRole("link", { name: "Activity" })
+		.click();
 	await expect(requestKinds(page)).toHaveCount(1);
 	await expect(requestKinds(page).getByTestId("rename-slugs")).toHaveText(
 		"site-a to site-c",
@@ -148,9 +155,11 @@ test("rename.resume, rename.reports-step, rename.mark-blocks-applies: a stopped 
 }) => {
 	await seedSite({ slug: "site-a" });
 	await seedSite({ slug: "site-d" });
-	const page = await signedInPage(browser, who, "/sites/site-a");
+	const page = await signedInPage(browser, who, "/sites/site-a?tab=settings");
+	await openRarelyNeeded(page);
 	const errors = collectErrors(page);
-	await page.getByLabel("New slug").fill("site-b");
+	await page.getByRole("button", { name: "Rename", exact: true }).click();
+	await page.getByLabel("New name").fill("site-b");
 	await page.getByLabel("Type site-a to confirm").fill("site-a");
 	await page.getByRole("button", { name: "Rename", exact: true }).click();
 	await expect(page.getByTestId("rename-progress")).toBeVisible();
@@ -164,14 +173,17 @@ test("rename.resume, rename.reports-step, rename.mark-blocks-applies: a stopped 
 	);
 	const finish = page.getByRole("button", { name: "Finish rename to site-b" });
 	await expect(finish).toBeVisible();
-	await expect(page).toHaveURL(/\/sites\/site-a$/);
+	await expect(page).toHaveURL(/\/sites\/site-a\?tab=settings$/);
 	await expect(page.getByTestId("no-site")).toHaveCount(0);
 	await shot(page, "rename-stopped-old");
 
 	// The new slug's page offers the same, and no other rename.
-	await page.goto("/sites/site-b");
+	await page.goto("/sites/site-b?tab=settings");
+	await openRarelyNeeded(page);
 	await expect(stopped).toBeVisible();
-	await expect(page.getByLabel("New slug")).toHaveCount(0);
+	await expect(
+		page.getByRole("button", { name: "Rename", exact: true }),
+	).toHaveCount(0);
 	await shot(page, "rename-stopped-new");
 	await finish.click();
 	await expect(page.getByTestId("rename-progress")).toContainText(
@@ -185,7 +197,8 @@ test("rename.resume, rename.reports-step, rename.mark-blocks-applies: a stopped 
 	]);
 
 	// While it is queued, a change that applies Site settings is refused.
-	await page.goto("/sites/site-d");
+	await page.goto("/sites/site-d?tab=settings");
+	await openRarelyNeeded(page);
 	await page.getByRole("button", { name: "Rotate tunnel" }).click();
 	await expect(page.getByRole("alert")).toContainText(
 		"A rename of site-a to site-b is already queued.",
@@ -194,7 +207,7 @@ test("rename.resume, rename.reports-step, rename.mark-blocks-applies: a stopped 
 	// The Finish stops at step 1: both pages keep Finish rename, with that reason.
 	await finishRequests("failed", STEP1);
 	for (const slug of ["site-a", "site-b"]) {
-		await page.goto(`/sites/${slug}`);
+		await page.goto(`/sites/${slug}?tab=settings`);
 		await expect(stopped).toHaveText(
 			"The rename of site-a to site-b stopped: site-a: failed at step 1 (find the Box): the Box could not be reached. The Site keeps working. Finishing it skips the steps already done.",
 		);
@@ -203,7 +216,8 @@ test("rename.resume, rename.reports-step, rename.mark-blocks-applies: a stopped 
 	await shot(page, "rename-finish-retry");
 
 	// The stopped rename blocks nothing here: a tunnel rotation is queued.
-	await page.goto("/sites/site-d");
+	await page.goto("/sites/site-d?tab=settings");
+	await openRarelyNeeded(page);
 	await page.getByRole("button", { name: "Rotate tunnel" }).click();
 	await expect
 		.poll(async () => (await storedRequests()).map((r) => r.kind))
@@ -211,14 +225,17 @@ test("rename.resume, rename.reports-step, rename.mark-blocks-applies: a stopped 
 	await finishRequests();
 
 	// Done: the new page stays, and can rename again.
-	await page.goto("/sites/site-b");
+	await page.goto("/sites/site-b?tab=settings");
+	await openRarelyNeeded(page);
 	await finish.click();
 	await expect(page.getByTestId("rename-progress")).toBeVisible();
 	await finishRequests();
 	await poll([{ slug: "site-b" }, { slug: "site-d" }]);
 	await expect(page.getByTestId("rename-progress")).toHaveCount(0);
-	await expect(page.getByLabel("New slug")).toBeVisible();
-	await expect(page).toHaveURL(/\/sites\/site-b$/);
+	await expect(
+		page.getByRole("button", { name: "Rename", exact: true }),
+	).toBeVisible();
+	await expect(page).toHaveURL(/\/sites\/site-b\?tab=settings$/);
 	await page.goto("/sites/site-a");
 	await expect(page.getByTestId("renamed-to")).toHaveText(
 		"This Site was renamed to site-b.",
@@ -230,9 +247,11 @@ test("rename.resume, rename.history-kept: a stopped rename finished with homelab
 	browser,
 }) => {
 	await seedSite({ slug: "site-a" });
-	const page = await signedInPage(browser, who, "/sites/site-a");
+	const page = await signedInPage(browser, who, "/sites/site-a?tab=settings");
+	await openRarelyNeeded(page);
 	const errors = collectErrors(page);
-	await page.getByLabel("New slug").fill("site-b");
+	await page.getByRole("button", { name: "Rename", exact: true }).click();
+	await page.getByLabel("New name").fill("site-b");
 	await page.getByLabel("Type site-a to confirm").fill("site-a");
 	await page.getByRole("button", { name: "Rename", exact: true }).click();
 	await expect(page.getByTestId("rename-progress")).toBeVisible();
@@ -241,14 +260,17 @@ test("rename.resume, rename.history-kept: a stopped rename finished with homelab
 		"site-a: failed at step 9 (wait for the address): it answers 530\nrun the same command again to finish\nexit code 1",
 	);
 	await poll([{ slug: "site-b", renamed_from: "site-a" }]);
-	await page.goto("/sites/site-b");
+	await page.goto("/sites/site-b?tab=settings");
+	await openRarelyNeeded(page);
 	const finish = page.getByRole("button", { name: "Finish rename to site-b" });
 	await expect(finish).toBeVisible();
 	// Finished at the devvm: the next poll no longer names site-a.
 	await poll([{ slug: "site-b" }]);
 	await expect(finish).toHaveCount(0);
 	await expect(page.getByTestId("rename-stopped")).toHaveCount(0);
-	await expect(page.getByLabel("New slug")).toBeVisible();
+	await expect(
+		page.getByRole("button", { name: "Rename", exact: true }),
+	).toBeVisible();
 	await shot(page, "rename-finished-at-devvm");
 	await page.goto("/sites/site-a");
 	await expect(page.getByTestId("renamed-to")).toHaveText(
@@ -265,9 +287,11 @@ test("rename.single-tunnel, rename.request, rename.mark-blocks-applies: a rename
 }) => {
 	await seedSite({ slug: "site-a" });
 	await seedSite({ slug: "site-d" });
-	const page = await signedInPage(browser, who, "/sites/site-a");
+	const page = await signedInPage(browser, who, "/sites/site-a?tab=settings");
+	await openRarelyNeeded(page);
 	const errors = collectErrors(page);
-	await page.getByLabel("New slug").fill("site-b");
+	await page.getByRole("button", { name: "Rename", exact: true }).click();
+	await page.getByLabel("New name").fill("site-b");
 	await page.getByLabel("Type site-a to confirm").fill("site-a");
 	await page.getByRole("button", { name: "Rename", exact: true }).click();
 	await expect(page.getByTestId("rename-progress")).toBeVisible();
@@ -275,16 +299,19 @@ test("rename.single-tunnel, rename.request, rename.mark-blocks-applies: a rename
 	await finishRequests("failed", TUNNELS);
 	await poll([{ slug: "site-a" }, { slug: "site-d" }]);
 	await expect(page.getByTestId("rename-refused")).toHaveText(
-		"The rename of site-a to site-b stopped before it changed anything: cannot rename site-a to site-b: the Site has 2 tunnels, so a domain move is unfinished; finish it by running the same homelab fleet domain command again; nothing changed. Rename the Site again below.",
+		"The rename of site-a to site-b stopped before it changed anything: cannot rename site-a to site-b: the Site has 2 tunnels, so a domain move is unfinished; finish it by running the same homelab fleet domain command again; nothing changed. Rename the Site again under Settings, Rarely needed.",
 	);
 	await expect(
 		page.getByRole("button", { name: "Finish rename to site-b" }),
 	).toHaveCount(0);
-	await expect(page.getByLabel("New slug")).toBeVisible();
+	await expect(
+		page.getByRole("button", { name: "Rename", exact: true }),
+	).toBeVisible();
 	await shot(page, "rename-cli-refused");
 
 	// Other changes go ahead: rotating a tunnel is queued.
-	await page.goto("/sites/site-d");
+	await page.goto("/sites/site-d?tab=settings");
+	await openRarelyNeeded(page);
 	await page.getByRole("button", { name: "Rotate tunnel" }).click();
 	await expect(page.getByRole("alert")).toHaveCount(0);
 	await expect

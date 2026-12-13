@@ -1,10 +1,11 @@
 /**
- * The Box page's guard and history sections: the devices the Box's guard
- * blocks now, the addresses exempt from it, and the Box's own history
+ * The Site page's guard and history sections: the devices the Box's guard
+ * blocks now, the addresses it never blocks, and the Box's own history
  * (power cuts, moved cables, restarts, blocks). Client safe.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
+import { type ReactNode, useState } from "react";
 
 import { Badge, ErrorNote, Section, When } from "#/components/fleet";
 import { Button } from "#/components/ui/button";
@@ -29,31 +30,13 @@ function clockTime(iso: string): string {
 	});
 }
 
-export function BoxGuardAndHistory({ slug }: { slug: string }) {
-	const history = useQuery({
+/** The Box's history and guard lists, re-read every 15 s so Exempt Requests show as they finish. */
+export function useBoxHistory(slug: string) {
+	return useQuery({
 		queryKey: fleetKeys.boxHistory(slug),
 		queryFn: () => getBoxHistory({ data: { slug } }),
-		// Exempt Requests finish in the worker; see them move.
 		refetchInterval: 15_000,
 	});
-	if (history.isPending)
-		return (
-			<Section title="Blocked devices">
-				<p className="text-sm text-muted-foreground">Loading...</p>
-			</Section>
-		);
-	if (history.isError)
-		return (
-			<Section title="Blocked devices">
-				<ErrorNote error={history.error} />
-			</Section>
-		);
-	return (
-		<>
-			<Blocked slug={slug} view={history.data} />
-			<History events={history.data.events} polledAt={history.data.polledAt} />
-		</>
-	);
 }
 
 function useExempt(slug: string) {
@@ -73,83 +56,90 @@ function useExempt(slug: string) {
 }
 
 const EXEMPT_WORDS: Record<ExemptEntry["state"], string> = {
-	exempt: "exempt",
+	exempt: "never blocked",
 	adding: "being added",
 	removing: "being removed",
 };
 
-function Blocked({ slug, view }: { slug: string; view: BoxHistoryView }) {
+/**
+ * The devices the guard blocks now (page.blocked-when-any): nothing at all
+ * while none is blocked, so a quiet Site shows no card for it.
+ */
+export function BlockedNow({
+	slug,
+	view,
+}: {
+	slug: string;
+	view: BoxHistoryView;
+}) {
 	const exempt = useExempt(slug);
+	if (view.blocked === null || view.blocked.length === 0) return null;
 	const listed = new Set(view.exempt.map((entry) => entry.address));
 	return (
 		<Section title="Blocked devices">
 			<p className="text-sm text-muted-foreground">
-				The Box blocks a device on the Site network that floods or scans it, for
-				10 minutes to 1 hour. An exempt device is never blocked; the Box takes a
-				change on its next apply, within 30 minutes.
+				The Box blocked these devices for flooding or scanning it. A block ends
+				by itself within an hour. Never block keeps a device from being blocked
+				again.
 			</p>
-			{view.blocked === null ? (
-				<p className="text-sm text-muted-foreground" data-testid="no-blocked">
-					This Box has not reported blocked devices yet. It reports them once
-					its fleet tools and the worker have the guard.
-				</p>
-			) : view.blocked.length === 0 ? (
-				<p className="text-sm text-muted-foreground" data-testid="none-blocked">
-					No device is blocked.
-				</p>
-			) : (
-				<ul className="flex flex-col gap-2 text-sm" data-testid="blocked">
-					{view.blocked.map((device) => (
-						<BlockedRow
-							key={`${device.ip} ${device.tier} ${device.port ?? ""}`}
-							device={device}
-							listed={listed}
-							busy={exempt.isPending}
-							onExempt={(address) => exempt.mutate({ address, action: "add" })}
-						/>
-					))}
-				</ul>
-			)}
-			{view.blocked !== null && view.online === false ? (
+			<ul className="flex flex-col gap-2 text-sm" data-testid="blocked">
+				{view.blocked.map((device) => (
+					<BlockedRow
+						key={`${device.ip} ${device.tier} ${device.port ?? ""}`}
+						device={device}
+						listed={listed}
+						busy={exempt.isPending}
+						onExempt={(address) => exempt.mutate({ address, action: "add" })}
+					/>
+				))}
+			</ul>
+			{view.online === false ? (
 				<p className="text-xs text-muted-foreground">
 					The Box is offline: this is the list from the last time it answered.
 				</p>
 			) : null}
+			<ErrorNote error={exempt.error} />
+		</Section>
+	);
+}
 
-			<h3 className="text-sm font-medium">Exempt addresses</h3>
-			{view.exempt.length === 0 ? (
-				<p className="text-sm text-muted-foreground" data-testid="no-exempt">
-					None.
-				</p>
-			) : (
-				<ul className="flex flex-col gap-1 text-sm" data-testid="exempt">
-					{view.exempt.map((entry) => (
-						<li
-							key={entry.address}
-							className="flex flex-wrap items-center gap-3"
-						>
-							<code>{entry.address}</code>
-							<Badge kind={entry.state === "exempt" ? "good" : "busy"}>
-								{EXEMPT_WORDS[entry.state]}
-							</Badge>
-							<Button
-								variant="outline"
-								size="sm"
-								disabled={entry.state !== "exempt" || exempt.isPending}
-								onClick={() =>
-									exempt.mutate({ address: entry.address, action: "remove" })
-								}
-							>
-								Remove
-							</Button>
-						</li>
-					))}
-				</ul>
-			)}
-			<p className="text-xs text-muted-foreground">
-				This list holds the exemptions made on this page. One made with{" "}
-				<code>homelab fleet exempt</code> does not show here.
+/** The addresses the guard never blocks, for the Settings tab. */
+export function NeverBlocked({
+	slug,
+	view,
+}: {
+	slug: string;
+	view: BoxHistoryView;
+}) {
+	const exempt = useExempt(slug);
+	// The list only fills from Never block on a blocked device, so an empty one says nothing.
+	if (view.exempt.length === 0) return null;
+	return (
+		<Section title="Never blocked">
+			<p className="text-sm text-muted-foreground">
+				The Box never blocks these devices. A change reaches the Box within 30
+				minutes.
 			</p>
+			<ul className="flex flex-col gap-1 text-sm" data-testid="exempt">
+				{view.exempt.map((entry) => (
+					<li key={entry.address} className="flex flex-wrap items-center gap-3">
+						<code>{entry.address}</code>
+						<Badge kind={entry.state === "exempt" ? "good" : "busy"}>
+							{EXEMPT_WORDS[entry.state]}
+						</Badge>
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={entry.state !== "exempt" || exempt.isPending}
+							onClick={() =>
+								exempt.mutate({ address: entry.address, action: "remove" })
+							}
+						>
+							Remove
+						</Button>
+					</li>
+				))}
+			</ul>
 			<ErrorNote error={exempt.error} />
 		</Section>
 	);
@@ -186,7 +176,7 @@ function BlockedRow({
 					title={`Never block ${address}`}
 					onClick={() => onExempt(address)}
 				>
-					{listed.has(address) ? "Exempt" : `Exempt ${address}`}
+					{listed.has(address) ? "Never blocked" : "Never block"}
 				</Button>
 			)}
 		</li>
@@ -208,23 +198,36 @@ function kindWords(kind: string): string {
 	return kind.replaceAll("_", " ");
 }
 
-function History({
+/**
+ * The Box's history, newest first. With `limit`, only the newest rows and a
+ * link to the rest (page.recent-activity); without, the newest 15 and a
+ * button that shows the older ones (page.activity-tab).
+ */
+export function History({
 	events,
 	polledAt,
+	limit,
+	more,
 }: {
 	events: BoxEventView[];
 	polledAt: string | null;
+	limit?: number;
+	more?: ReactNode;
 }) {
+	const [all, setAll] = useState(false);
+	const cap = limit ?? (all ? events.length : 15);
+	const shown = events.slice(0, cap);
+	const hidden = events.length - shown.length;
 	return (
-		<Section title="History">
+		<Section title={limit === undefined ? "Events" : "Recent events"}>
 			{events.length === 0 ? (
 				<p className="text-sm text-muted-foreground" data-testid="no-history">
-					No events yet. The worker reads the Box's history every 10 minutes,
-					once its fleet tools and the worker have it.
+					No events yet. They show here within 10 minutes of the Box reporting
+					them.
 				</p>
 			) : (
 				<ul className="flex flex-col gap-1.5 text-sm" data-testid="history">
-					{events.map((event) =>
+					{shown.map((event) =>
 						event.kind === HISTORY_GAP_KIND ? (
 							<li
 								key={event.id}
@@ -235,33 +238,49 @@ function History({
 								before the fleet manager read them ({clockTime(event.at)}).
 							</li>
 						) : (
-							<li key={event.id} className="flex flex-wrap gap-x-3">
+							<li
+								key={event.id}
+								className="flex flex-col sm:flex-row sm:flex-wrap sm:gap-x-3"
+							>
 								<span
-									className="w-40 shrink-0 text-muted-foreground"
-									title={event.at}
+									className="shrink-0 text-xs text-muted-foreground sm:w-40 sm:text-sm"
+									title={
+										event.clockSet
+											? event.at
+											: "Logged before the Box's clock was set, so the time may be wrong"
+									}
 								>
 									{clockTime(event.at)}
+									{event.clockSet ? null : (
+										<span data-testid="clock-not-set">
+											{" "}
+											(time may be wrong)
+										</span>
+									)}
 								</span>
 								<span>{event.message || kindWords(event.kind)}</span>
 								<EventDetail fields={event.fields} />
-								{event.clockSet ? null : (
-									<span
-										className="text-xs text-muted-foreground"
-										data-testid="clock-not-set"
-									>
-										(logged before the Box's clock was set, so the time may be
-										wrong)
-									</span>
-								)}
 							</li>
 						),
 					)}
 				</ul>
 			)}
-			<p className="text-xs text-muted-foreground">
-				Newest first, kept 90 days. The worker reads it with each status poll;
-				the last was <When iso={polledAt} />.
-			</p>
+			{hidden > 0 && limit === undefined ? (
+				<Button
+					variant="outline"
+					size="sm"
+					className="self-start"
+					onClick={() => setAll(true)}
+				>
+					Show {hidden} older
+				</Button>
+			) : null}
+			{more}
+			{limit === undefined ? (
+				<p className="text-xs text-muted-foreground">
+					Newest first, kept 90 days. Last read <When iso={polledAt} />.
+				</p>
+			) : null}
 		</Section>
 	);
 }

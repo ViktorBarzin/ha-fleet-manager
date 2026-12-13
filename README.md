@@ -26,7 +26,7 @@ read `_recovery`, Vault's 403 shows as a message on the Site page. The worker ho
 | page | what |
 |---|---|
 | Fleet `/` | every Site from `site_status` and `planned_sites`, with the thumbnail of its photo first (a blank of the same size when it has none), its Stage (`src/lib/stages.ts`) and counts per Stage state, Service tag, Domain (and "own domain" when it does not follow the default), VPN online and last seen, last apply, Release, HA version, and the warnings "Secure Boot is off" and "Disk not encrypted"; Apply config now, Apply config to all. A click anywhere in a row opens the Site |
-| Site `/sites/<slug>` | Progress: the six steps with their times; status, Apply config now, Rotate tunnel; Photo: the Site's photo, Add photo or Replace photo (a file, or the camera on a phone) and Delete photo (below); Domain: the hostname, whether the Box follows the fleet default, and a picker that moves this Box only (below); warnings "Secure Boot is off" and "Disk not encrypted" when the last Run says so; for a Locked Box, the parts of the Boot chain that changed (PCRs from the newest `locked` event) and what to do; Blocked devices: each device the Box's guard blocks now (IP, MAC, why in plain words, until when) with an Exempt button, and the exempt addresses with Remove (below); History: the Box's events, newest first, each with its time, a note when the Box logged it before its clock was set, and a line where the Box's journal lost events; Reset (below); Show logins (with the Site's backup store URL, store login and backup key), Show Recovery key (the key of the Site's current Service tag), enrollment events from the boot server, its Requests, Rename (below), Remove (type the slug; power the Box off first). A Planned Site shows its domain, a Profile dropdown (its plan's profile preselected) and a Service tag box that enroll it, Delete this plan, and the Photo card |
+| Site `/sites/<slug>` | A header: the Site's photo, name and address, its Stage in one line (or the Reset's, while one is queued, runs, gave no result or failed), last seen and Home Assistant version, the warnings "Secure Boot is off" and "Disk not encrypted" when the last Run says so, and two buttons, Show logins (with the Site's backup store URL, store login and backup key; it turns into Hide logins) and Apply config now. Above the tabs: a rename notice, a Locked Box's notice (the parts of the Boot chain that changed, from the newest `locked` event, and what to do) with Show Recovery key, and such a Reset with its steps. Three tabs, kept in `?tab=` (spec 004): **Overview**: the six steps while the Site is not Live, Blocked devices while the guard blocks one (IP, MAC, why in plain words, until when, and Never block), "Nothing needs attention." on a fine Site, and the 5 newest events; **Activity**: the Box's events, newest first, 15 and then the rest, each with its time, a mark when the Box logged it before its clock was set, and a line where the Box's journal lost events; the Site's Requests; the boot server's events in a closed Install log; **Settings**: Photo (Add, Replace or Delete; a file, or the camera on a phone), Address (whether the Box follows the fleet default, and Change address, a picker that moves this Box only), the Box's Service tag, last apply and Release, the Never blocked list with Remove, and a closed "Rarely needed" section: Show Recovery key (the key of the Site's current Service tag), Rotate tunnel, Reset (below), Rename (below) and Remove (type the slug; disabled while the Box is online). A Planned Site shows its domain, a Profile dropdown (its plan's profile preselected) and a Service tag box that enroll it, Delete this plan, and the Photo card |
 | Enroll `/enroll` | slug, Service tag, Profile, Location, time zone, checked with the CLI's patterns (`src/lib/fleet.ts`); Profile is a dropdown of the fleet repo's profiles (below), preselected on `wyse-5070` when listed; and the Domain picker, which starts on "Fleet default"; an empty Service tag saves a Planned Site, which keeps the domain for its Enroll |
 | How it works `/how` | the six steps, who does each and how long it took on the test Box, a diagram of the parts, and what a client does so the Boxes can use their domain |
 | Connections `/connections` | the fleet default domain: where Boxes that follow the default are reached (`<host prefix><site>.<domain>`); a dropdown of the domains the fleet's Cloudflare key sees (not yet active ones listed but disabled), an optional host prefix, a preview, and Set fleet default (below) |
@@ -74,10 +74,10 @@ worker never passes it the flag; the Box page then says it has no history
 yet.
 
 An exempt address is an IPv4 address or an IPv6 /64 (`src/lib/guard.ts`);
-the guard never blocks it. The Exempt button queues `exempt` for the
+the guard never blocks it. The Never block button queues `exempt` for the
 device's address (an IPv6 device's /64), and Remove queues its removal.
-`status --json` does not list a Site's exempt addresses, so the Box page
-lists those of this app's own `exempt` Requests: one made with `homelab
+`status --json` does not list a Site's exempt addresses, so the Site page's
+Never blocked list (Settings) shows those of this app's own `exempt` Requests: one made with `homelab
 fleet exempt` at the devvm does not show there.
 
 ## Reset, backups and the golden backup
@@ -209,7 +209,7 @@ first read there is no row, and the pages say the list is not loaded yet.
 
 ## Renaming a Site
 
-The Site page's Rename card takes the new slug and the current slug typed
+The Site page's Rename card (Settings, Rarely needed) takes the new slug and the current slug typed
 again, and queues a `rename` Request through the same fleet-wide lock as a
 domain change: one domain change or rename at a time. The page and the
 worker each refuse a new slug that breaks the slug rules, equals the

@@ -70,6 +70,35 @@ export interface ResetView {
 	note: string | null;
 }
 
+/** The Reset phases the Site page shows above its tabs. */
+export type ResetAboveTabs = Extract<
+	ResetPhase,
+	"queued" | "running" | "stalled" | "provision_failed"
+>;
+
+/**
+ * Whether the Site page shows the last Reset above its tabs, and as what
+ * (page.reset-above-tabs): while it is queued or runs, when it failed to
+ * provision, and when it gave no result until a good apply came after its
+ * last step. A Reset that never started touched nothing, so it stays in
+ * Settings.
+ */
+export function resetAboveTabs(
+	view: ResetView | null,
+	lastGoodApplyAt: string | null,
+): ResetAboveTabs | null {
+	if (view === null) return null;
+	if (view.phase === "queued" || view.phase === "running") return view.phase;
+	if (view.phase === "provision_failed") return view.phase;
+	if (view.phase !== "stalled") return null;
+	const newest = view.steps.at(-1)?.at;
+	if (newest === undefined) return null;
+	return lastGoodApplyAt !== null &&
+		Date.parse(lastGoodApplyAt) > Date.parse(newest)
+		? null
+		: "stalled";
+}
+
 /**
  * A Reset whose Box has been online this long since its last step, with no
  * provisioned or provision_failed, ended without saying so.

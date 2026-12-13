@@ -5,6 +5,7 @@ import {
 	addUser,
 	call,
 	collectErrors,
+	openRarelyNeeded,
 	seedDomains,
 	seedEvents,
 	seedSite,
@@ -161,8 +162,12 @@ test("a click anywhere in a Fleet row opens its Box, but not a click on the row'
 
 test("Remove waits for the slug to be typed", async ({ browser }) => {
 	await seedSite({ slug: "site-1", online: false });
-	const page = await signedInPage(browser, who, "/sites/site-1");
-	await expect(page.getByText("Power the Box off first.")).toBeVisible();
+	const page = await signedInPage(browser, who, "/sites/site-1?tab=settings");
+	await openRarelyNeeded(page);
+	await page.getByRole("button", { name: "Remove", exact: true }).click();
+	await expect(
+		page.getByText("Removal deletes the Site's tunnel, VPN access"),
+	).toBeVisible();
 	const remove = page.getByRole("button", { name: "Remove site-1" });
 	await expect(remove).toBeDisabled();
 	await page.getByLabel("Type the slug to confirm").fill("site-");
@@ -208,8 +213,9 @@ test("Show Recovery key needs a fresh sign-in, shows the key for the Box's Servi
 	browser,
 }) => {
 	await seedSite({ slug: "site-1" });
-	const page = await signedInPage(browser, who, "/sites/site-1");
+	const page = await signedInPage(browser, who, "/sites/site-1?tab=settings");
 	const errors = collectErrors(page);
+	await openRarelyNeeded(page);
 	await call("/age-sessions");
 	await page.getByRole("button", { name: "Show Recovery key" }).click();
 	const again = page.getByTestId("recovery-sign-in-again");
@@ -217,7 +223,8 @@ test("Show Recovery key needs a fresh sign-in, shows the key for the Box's Servi
 	expect((await call("/reveals")) as unknown).toEqual({ reveals: [] });
 
 	await again.getByRole("link", { name: "Sign in again" }).click();
-	await expect(page).toHaveURL(/\/sites\/site-1$/);
+	await expect(page).toHaveURL(/\/sites\/site-1\?tab=settings$/);
+	await openRarelyNeeded(page);
 	await page.getByRole("button", { name: "Show Recovery key" }).click();
 	const key = page.getByTestId("recovery-key");
 	await expect(key).toContainText(
@@ -236,8 +243,9 @@ test("Show Recovery key says so when the Box has none, or Vault refuses the read
 }) => {
 	await seedSite({ slug: "site-1" });
 	await call("/vault-recovery", { state: "absent" });
-	const page = await signedInPage(browser, who, "/sites/site-1");
+	const page = await signedInPage(browser, who, "/sites/site-1?tab=settings");
 	const errors = collectErrors(page);
+	await openRarelyNeeded(page);
 	const button = page.getByRole("button", { name: "Show Recovery key" });
 	await button.click();
 	const note = page.getByTestId("recovery-unavailable");
@@ -495,15 +503,19 @@ test("a Box page moves only that Box to its own domain, or back to the fleet def
 		zone("example.com"),
 		zone("pending.example", "pending"),
 	]);
-	const page = await signedInPage(browser, who, "/sites/site-1");
+	const page = await signedInPage(browser, who, "/sites/site-1?tab=settings");
 	const errors = collectErrors(page);
 	const select = page.getByLabel("Domain", { exact: true });
 	const preview = page.getByTestId("box-preview");
 	const move = page.getByRole("button", { name: "Move this Box" });
-	await expect(page.getByTestId("box-hostname")).toHaveText(
+	const change = page.getByRole("button", { name: "Change address" });
+	await expect(page.getByTestId("site-address")).toHaveText(
 		"fleet-site-1.example.com",
 	);
-	await expect(page.getByTestId("box-follows")).toHaveText("the fleet default");
+	await expect(page.getByTestId("box-follows")).toHaveText(
+		"The Box follows the fleet default domain.",
+	);
+	await change.click();
 	await expect(select).toHaveValue("");
 	await expect(select.locator("option")).toHaveText([
 		"Fleet default (example.com)",
@@ -535,8 +547,11 @@ test("a Box page moves only that Box to its own domain, or back to the fleet def
 
 	// The Box with its own domain starts on it, and can go back to the default.
 	await call("/reset-requests");
-	await page.goto("/sites/site-2");
-	await expect(page.getByTestId("box-follows")).toHaveText("its own domain");
+	await page.goto("/sites/site-2?tab=settings");
+	await expect(page.getByTestId("box-follows")).toHaveText(
+		"The Box has its own domain.",
+	);
+	await change.click();
 	await expect(select).toHaveValue("b.example");
 	await expect(page.getByLabel("Host prefix")).toHaveValue("ha-");
 	await expect(move).toBeDisabled();
@@ -558,11 +573,12 @@ test("a Box page shows its hostname before the domain list is loaded", async ({
 	browser,
 }) => {
 	await seedSite({ slug: "site-1" });
-	const page = await signedInPage(browser, who, "/sites/site-1");
+	const page = await signedInPage(browser, who, "/sites/site-1?tab=settings");
 	const errors = collectErrors(page);
-	await expect(page.getByTestId("box-hostname")).toHaveText(
+	await expect(page.getByTestId("site-address")).toHaveText(
 		"fleet-site-1.example.com",
 	);
+	await page.getByRole("button", { name: "Change address" }).click();
 	await expect(page.getByTestId("not-loaded")).toBeVisible();
 	await expect(page.getByTestId("move-box")).toHaveCount(0);
 	expect(errors).toEqual([]);
@@ -628,12 +644,21 @@ test("a Box page shows its History, its blocked devices, and queues an exemption
 		"Too many connections to the Box's SSH (port 22)",
 	);
 	await expect(blocked).toContainText("Scanned Home Assistant for open ports");
-	await expect(page.getByTestId("no-exempt")).toBeVisible();
 	await shot(page, "box-history");
 
-	await page
-		.getByRole("button", { name: "Exempt 2001:db8:aa:bb::/64" })
+	await blocked
+		.getByRole("listitem")
+		.filter({ hasText: "2001:db8:aa:bb:1:2:3:4" })
+		.getByRole("button", { name: "Never block" })
 		.click();
+	await expect(
+		blocked
+			.getByRole("listitem")
+			.filter({ hasText: "2001:db8:aa:bb:1:2:3:4" })
+			.getByRole("button", { name: "Never blocked" }),
+	).toBeDisabled();
+	// The Never blocked list is on the Settings tab.
+	await page.goto("/sites/site-1?tab=settings");
 	await expect(page.getByTestId("exempt")).toContainText("2001:db8:aa:bb::/64");
 	await expect(page.getByTestId("exempt")).toContainText("being added");
 	expect(await storedRequests()).toEqual([
@@ -654,7 +679,10 @@ test("a Box page shows its History, its blocked devices, and queues an exemption
 			.getByTestId("exempt")
 			.getByRole("button", { name: "Remove", exact: true }),
 	).toBeEnabled({ timeout: 20_000 });
-	await page.getByRole("button", { name: "Remove", exact: true }).click();
+	await page
+		.getByTestId("exempt")
+		.getByRole("button", { name: "Remove", exact: true })
+		.click();
 	await expect(page.getByTestId("exempt")).toContainText("being removed");
 	expect((await storedRequests()).at(-1)).toEqual({
 		kind: "exempt",
@@ -667,13 +695,15 @@ test("a Box page shows its History, its blocked devices, and queues an exemption
 	expect(errors).toEqual([]);
 });
 
-test("a Box page from an older CLI says it has no history or blocked devices yet", async ({
+test("a Box page from an older CLI says it has no history yet, and shows no blocked devices", async ({
 	browser,
 }) => {
 	await seedSite({ slug: "site-1" });
 	const page = await signedInPage(browser, who, "/sites/site-1");
 	const errors = collectErrors(page);
-	await expect(page.getByTestId("no-blocked")).toBeVisible();
 	await expect(page.getByTestId("no-history")).toBeVisible();
+	await expect(
+		page.getByRole("heading", { name: "Blocked devices" }),
+	).toHaveCount(0);
 	expect(errors).toEqual([]);
 });

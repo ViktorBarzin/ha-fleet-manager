@@ -5,6 +5,8 @@ import {
 	NO_RESULT,
 	type ResetEvent,
 	type ResetRequest,
+	type ResetView,
+	resetAboveTabs,
 	resetView,
 	STALL_MS,
 } from "./reset";
@@ -351,5 +353,50 @@ describe("resetView", () => {
 		expect(
 			resetView(waited, [], later(ranAt, 10 * 60_000), ONLINE)?.phase,
 		).toBe("queued");
+	});
+});
+
+describe("resetAboveTabs (page.reset-above-tabs)", () => {
+	const step = (at: string) => ({
+		kind: "reset_started" as const,
+		label: "Started",
+		at,
+		detail: null,
+	});
+	const view = (
+		phase: ResetView["phase"],
+		steps: ResetView["steps"] = [],
+	): ResetView => ({
+		phase,
+		running: phase === "queued" || phase === "running",
+		withdrawable: false,
+		by: null,
+		steps,
+		note: null,
+	});
+
+	test("a queued, running or failed-to-provision Reset goes above the tabs", () => {
+		expect(resetAboveTabs(view("queued"), null)).toBe("queued");
+		expect(resetAboveTabs(view("running"), null)).toBe("running");
+		expect(
+			resetAboveTabs(
+				view("provision_failed", [step("2026-12-13T08:00:00Z")]),
+				"2026-12-13T09:00:00Z",
+			),
+		).toBe("provision_failed");
+	});
+
+	test("a Reset with no result stays above the tabs only until a later good apply", () => {
+		const stalled = view("stalled", [step("2026-12-13T08:00:00Z")]);
+		expect(resetAboveTabs(stalled, null)).toBe("stalled");
+		expect(resetAboveTabs(stalled, "2026-12-13T07:00:00Z")).toBe("stalled");
+		expect(resetAboveTabs(stalled, "2026-12-13T09:00:00Z")).toBeNull();
+	});
+
+	test("a Reset that never started, one with no steps, a done one or none stays in Settings", () => {
+		expect(resetAboveTabs(view("failed"), null)).toBeNull();
+		expect(resetAboveTabs(view("stalled"), null)).toBeNull();
+		expect(resetAboveTabs(view("provisioned"), null)).toBeNull();
+		expect(resetAboveTabs(null, null)).toBeNull();
 	});
 });

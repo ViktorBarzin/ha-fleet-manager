@@ -360,7 +360,10 @@ test("a Locked Box shows Locked on the Fleet, and its page names the changed par
 	await shot(page, "fleet-locked");
 
 	await page.getByRole("link", { name: "site-1" }).click();
-	await expect(page.getByTestId("stage-title")).toHaveText("Locked");
+	// page.locked-above-tabs: the notice and the key come before the tabs.
+	await expect(
+		page.getByTestId("site-header").getByTestId("stage-title"),
+	).toHaveText("Locked");
 	const notice = page.getByTestId("locked");
 	await expect(notice.getByRole("listitem")).toHaveText([
 		"PCR 4: boot loader or kernel image",

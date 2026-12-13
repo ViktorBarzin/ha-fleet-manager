@@ -44,6 +44,16 @@ const BY_WORDS = {
 	"home-assistant": "Home Assistant",
 } as const;
 
+/** The Site's last Reset; the Site page shows a running one above its tabs. */
+export function useResetState(slug: string) {
+	return useQuery({
+		queryKey: fleetKeys.reset(slug),
+		queryFn: () => getResetState({ data: { slug } }),
+		// Steps arrive with the worker's status poll; re-read while one runs.
+		refetchInterval: (query) => (query.state.data?.running ? 30_000 : false),
+	});
+}
+
 export function ResetSection({
 	slug,
 	online,
@@ -51,12 +61,7 @@ export function ResetSection({
 	slug: string;
 	online: boolean;
 }) {
-	const state = useQuery({
-		queryKey: fleetKeys.reset(slug),
-		queryFn: () => getResetState({ data: { slug } }),
-		// Steps arrive with the worker's status poll; re-read while one runs.
-		refetchInterval: (query) => (query.state.data?.running ? 30_000 : false),
-	});
+	const state = useResetState(slug);
 	const running = state.data?.running ?? false;
 	return (
 		<Section
@@ -66,11 +71,9 @@ export function ResetSection({
 			}
 		>
 			<p className="text-sm text-muted-foreground">
-				Wipes Home Assistant on the Box and provisions it again from the golden
-				backup, or as a fresh Home Assistant when none is saved, with the Site's
-				own logins. Home Assistant is down for up to about an hour. The Box
-				first tries to back Home Assistant up to the backup store; that backup
-				can be restored from Home Assistant's Backups page.
+				Wipes Home Assistant and sets it up again from the golden backup, with
+				the Site's own logins. It is down for up to an hour. The Box backs it up
+				first when it can; Home Assistant's Backups page restores that backup.
 			</p>
 			{state.isError ? <ErrorNote error={state.error} /> : null}
 			{state.data ? (
@@ -189,7 +192,7 @@ function ResetDialog({ slug, disabled }: { slug: string; disabled: boolean }) {
 			}}
 		>
 			<AlertDialog.Trigger asChild>
-				<Button variant="destructive" size="sm" disabled={disabled}>
+				<Button variant="outline" size="sm" disabled={disabled}>
 					Reset
 				</Button>
 			</AlertDialog.Trigger>

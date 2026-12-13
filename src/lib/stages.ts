@@ -214,7 +214,7 @@ export function siteStage(input: StageInput): Stage {
 			return of(
 				"problem",
 				"Enroll failed",
-				"Read its output under Requests, fix the cause and enroll again.",
+				"Read its output under Requests below, fix the cause and enroll again.",
 				enroll.at,
 			);
 		return of(
@@ -307,7 +307,7 @@ export function siteStage(input: StageInput): Stage {
 		return of(
 			"problem",
 			"The last apply failed",
-			"Open Requests or apply the config again to see why.",
+			"Apply the config again to see why: its output shows in History.",
 			status.run.finished_at,
 		);
 	return of(

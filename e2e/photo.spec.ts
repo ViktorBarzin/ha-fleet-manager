@@ -107,7 +107,7 @@ test("photo.add-on-site-page: a picture added on a Site page shows there, as a J
 	browser,
 }) => {
 	await seedSite({ slug: "site-1" });
-	const page = await signedInPage(browser, who, "/sites/site-1");
+	const page = await signedInPage(browser, who, "/sites/site-1?tab=settings");
 	const errors = collectErrors(page);
 	await expect(page.getByTestId("no-photo")).toBeVisible();
 	const add = page.getByRole("button", { name: "Add photo" });
@@ -152,7 +152,7 @@ test("photo.replace: adding another picture replaces the old one", async ({
 	browser,
 }) => {
 	await seedSite({ slug: "site-1" });
-	const page = await signedInPage(browser, who, "/sites/site-1");
+	const page = await signedInPage(browser, who, "/sites/site-1?tab=settings");
 	const errors = collectErrors(page);
 	await addPhoto(page, 800, 600, RED);
 	const img = page.getByTestId("site-photo");
@@ -175,7 +175,7 @@ test("photo.delete: a deleted photo leaves the Site page offering Add photo", as
 	browser,
 }) => {
 	await seedSite({ slug: "site-1" });
-	const page = await signedInPage(browser, who, "/sites/site-1");
+	const page = await signedInPage(browser, who, "/sites/site-1?tab=settings");
 	const errors = collectErrors(page);
 	await addPhoto(page, 400, 300, RED);
 
@@ -209,7 +209,7 @@ test("photo.fleet-thumbnail: the Fleet list starts each row with the thumbnail o
 }) => {
 	await seedSite({ slug: "site-1" });
 	await seedSite({ slug: "site-2" });
-	const page = await signedInPage(browser, who, "/sites/site-1");
+	const page = await signedInPage(browser, who, "/sites/site-1?tab=settings");
 	const errors = collectErrors(page);
 	await addPhoto(page, 2000, 1000, RED);
 
@@ -244,7 +244,10 @@ test("photo.fleet-thumbnail: the Fleet list starts each row with the thumbnail o
 	// A click on the thumbnail opens the Site, like a click anywhere in the row.
 	await thumb.click();
 	await expect(page).toHaveURL(/\/sites\/site-1$/);
-	await expect(page.getByTestId("site-photo")).toBeVisible();
+	// page.header: the Site page's header starts with the same thumbnail.
+	await expect(
+		page.getByTestId("site-header").getByTestId("site-thumb"),
+	).toBeVisible();
 	expect(errors).toEqual([]);
 });
 
@@ -252,9 +255,9 @@ test("photo.live-update: a photo added or deleted in one tab shows on the other 
 	browser,
 }) => {
 	await seedSite({ slug: "site-1" });
-	const a = await signedInPage(browser, who, "/sites/site-1");
+	const a = await signedInPage(browser, who, "/sites/site-1?tab=settings");
 	const list = await signedInPage(browser, who, "/");
-	const site = await signedInPage(browser, who, "/sites/site-1");
+	const site = await signedInPage(browser, who, "/sites/site-1?tab=settings");
 	await expect(a.getByTestId("no-photo")).toBeVisible();
 	await expect(list.getByTestId("site-thumb-empty")).toBeVisible();
 	await expect(site.getByTestId("no-photo")).toBeVisible();
@@ -287,7 +290,7 @@ test("photo.accepts-images-only: a file the browser cannot read is refused with 
 	browser,
 }) => {
 	await seedSite({ slug: "site-1" });
-	const page = await signedInPage(browser, who, "/sites/site-1");
+	const page = await signedInPage(browser, who, "/sites/site-1?tab=settings");
 	await addPhoto(page, 400, 300, RED);
 	const src = await page.getByTestId("site-photo").getAttribute("src");
 	const before = await storedPhotos();
@@ -322,7 +325,7 @@ test("photo.accepts-images-only: the server's refusal shows on the page, and the
 	browser,
 }) => {
 	await seedSite({ slug: "site-1" });
-	const page = await signedInPage(browser, who, "/sites/site-1");
+	const page = await signedInPage(browser, who, "/sites/site-1?tab=settings");
 	await addPhoto(page, 400, 300, RED);
 	const src = await page.getByTestId("site-photo").getAttribute("src");
 	const before = await storedPhotos();
@@ -399,8 +402,8 @@ test("photo.one-per-site: a Planned Site takes a photo on its page, and keeps it
 
 	// The Box enrolls under the same slug: the worker's poll brings its status.
 	await seedSite({ slug: "site-5" });
-	await page.goto("/sites/site-5");
-	await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+	await page.goto("/sites/site-5?tab=settings");
+	await expect(page.getByTestId("site-header")).toBeVisible();
 	await expect(page.getByTestId("site-photo")).toBeVisible();
 	expect(await storedPhotos()).toHaveLength(1);
 	expect(errors).toEqual([]);

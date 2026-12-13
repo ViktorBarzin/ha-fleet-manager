@@ -124,7 +124,7 @@ export function RenameNotice({
 			<p className="text-sm text-muted-foreground" data-testid="rename-refused">
 				The rename of {rename.from} to {rename.to} stopped before it changed
 				anything{rename.reason ? `: ${rename.reason}` : ""}. Rename the Site
-				again below.
+				again under Settings, Rarely needed.
 			</p>
 		);
 	if (rename.state === "done" && rename.from === slug)
@@ -202,6 +202,8 @@ export function RenameCard({
 	const [to, setTo] = useState("");
 	const [typed, setTyped] = useState("");
 	const [touched, setTouched] = useState(false);
+	// The form opens on a press, so the Settings tab stays short (page.rare-actions-folded).
+	const [open, setOpen] = useState(false);
 	const queue = useQueueRename(follow);
 	// An unfinished rename shows in the notice above, with its Finish button.
 	if (rename?.unfinished) return null;
@@ -227,54 +229,63 @@ export function RenameCard({
 		(touched && to !== "" ? refused : null) ??
 		(queue.error instanceof Error ? queue.error.message : null);
 	return (
-		<Section title="Rename this Site">
+		<Section
+			title="Rename this Site"
+			actions={
+				open ? null : (
+					<Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+						Rename
+					</Button>
+				)
+			}
+		>
 			<p className="text-sm text-muted-foreground">
-				The Site gets a new slug everywhere: its address, the Box's names, its
-				config repo, its secrets and its history here. Home Assistant on the Box
-				keeps its configuration, users and logins. The address is down for 1 to
-				2 minutes.
+				Gives the Site a new name, in its address too. Home Assistant keeps its
+				setup and logins. The address is down for 1 to 2 minutes.
 			</p>
-			<form
-				className="flex max-w-md flex-col gap-3"
-				noValidate
-				onSubmit={(event) => {
-					event.preventDefault();
-					setTouched(true);
-					if (refused === null && typed === slug)
-						queue.mutate({ from: slug, to: to.trim(), confirm: typed });
-				}}
-			>
-				<Field id="rename-to" label="New slug" error={shown ?? undefined}>
-					<Input
-						id="rename-to"
-						value={to}
-						onChange={(event) => {
-							setTo(event.target.value);
-							setTouched(true);
-							queue.reset();
-						}}
-						className="font-mono"
-						autoComplete="off"
-						aria-invalid={shown ? true : undefined}
-					/>
-				</Field>
-				<Field id="rename-confirm" label={`Type ${slug} to confirm`}>
-					<Input
-						id="rename-confirm"
-						value={typed}
-						onChange={(event) => setTyped(event.target.value)}
-						className="font-mono"
-						autoComplete="off"
-					/>
-				</Field>
-				<Button
-					type="submit"
-					className="self-start"
-					disabled={refused !== null || typed !== slug || queue.isPending}
+			{open ? (
+				<form
+					className="flex max-w-md flex-col gap-3"
+					noValidate
+					onSubmit={(event) => {
+						event.preventDefault();
+						setTouched(true);
+						if (refused === null && typed === slug)
+							queue.mutate({ from: slug, to: to.trim(), confirm: typed });
+					}}
 				>
-					Rename
-				</Button>
-			</form>
+					<Field id="rename-to" label="New name" error={shown ?? undefined}>
+						<Input
+							id="rename-to"
+							value={to}
+							onChange={(event) => {
+								setTo(event.target.value);
+								setTouched(true);
+								queue.reset();
+							}}
+							className="font-mono"
+							autoComplete="off"
+							aria-invalid={shown ? true : undefined}
+						/>
+					</Field>
+					<Field id="rename-confirm" label={`Type ${slug} to confirm`}>
+						<Input
+							id="rename-confirm"
+							value={typed}
+							onChange={(event) => setTyped(event.target.value)}
+							className="font-mono"
+							autoComplete="off"
+						/>
+					</Field>
+					<Button
+						type="submit"
+						className="self-start"
+						disabled={refused !== null || typed !== slug || queue.isPending}
+					>
+						Rename
+					</Button>
+				</form>
+			) : null}
 		</Section>
 	);
 }

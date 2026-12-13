@@ -5,6 +5,7 @@ import {
 	addUser,
 	call,
 	collectErrors,
+	openRarelyNeeded,
 	seedBackupStatus,
 	seedEvents,
 	seedSite,
@@ -26,11 +27,12 @@ const minutesAgo = (m: number) =>
 	new Date(Date.now() - m * 60_000).toISOString();
 const SHA = "0123456789abcdef".repeat(4);
 
-test("reset.fleet-manager: Reset asks for the slug before it queues one Request, then shows it queued", async ({
+test("reset.fleet-manager, page.reset-above-tabs: Reset asks for the slug before it queues one Request, then shows it queued above the tabs", async ({
 	browser,
 }) => {
 	await seedSite({ slug: "sim1" });
-	const page = await signedInPage(browser, who, "/sites/sim1");
+	const page = await signedInPage(browser, who, "/sites/sim1?tab=settings");
+	await openRarelyNeeded(page);
 	const errors = collectErrors(page);
 	await page.getByRole("button", { name: "Reset", exact: true }).click();
 	const dialog = page.getByRole("alertdialog");
@@ -60,6 +62,16 @@ test("reset.fleet-manager: Reset asks for the slug before it queues one Request,
 		page.getByRole("button", { name: "Reset", exact: true }),
 	).toBeDisabled();
 	await shot(page, "reset-queued");
+	// page.reset-above-tabs: Overview shows the queued Reset too, and the header says so.
+	await page
+		.getByTestId("site-tabs")
+		.getByRole("link", { name: "Overview" })
+		.click();
+	await expect(page.getByTestId("reset-phase")).toHaveText("Queued");
+	await expect(
+		page.getByTestId("site-header").getByTestId("stage-title"),
+	).toHaveText("Reset queued");
+	await expect(page.getByTestId("all-well")).toHaveCount(0);
 	expect(await storedRequests()).toEqual([
 		{
 			kind: "reset",
@@ -76,7 +88,8 @@ test("reset.fleet-manager: a Reset of an offline Box says it waits for the Box",
 	browser,
 }) => {
 	await seedSite({ slug: "sim1", online: false });
-	const page = await signedInPage(browser, who, "/sites/sim1");
+	const page = await signedInPage(browser, who, "/sites/sim1?tab=settings");
+	await openRarelyNeeded(page);
 	await page.getByRole("button", { name: "Reset", exact: true }).click();
 	await page
 		.getByRole("alertdialog")
@@ -121,7 +134,8 @@ test("reset.reports, reset.backup-first: the steps from the Box's history, with 
 			fields: { golden_sha256: SHA },
 		},
 	]);
-	const page = await signedInPage(browser, who, "/sites/sim1");
+	const page = await signedInPage(browser, who, "/sites/sim1?tab=settings");
+	await openRarelyNeeded(page);
 	const errors = collectErrors(page);
 	const state = page.getByTestId("reset-state");
 	await expect(page.getByTestId("reset-phase")).toHaveText("Provisioned");
@@ -141,7 +155,8 @@ test("reset.fleet-manager: a Reset that waits for an offline Box can be cancelle
 	browser,
 }) => {
 	await seedSite({ slug: "sim1", online: false });
-	const page = await signedInPage(browser, who, "/sites/sim1");
+	const page = await signedInPage(browser, who, "/sites/sim1?tab=settings");
+	await openRarelyNeeded(page);
 	const errors = collectErrors(page);
 	await page.getByRole("button", { name: "Reset", exact: true }).click();
 	await page
@@ -186,7 +201,8 @@ test("reset.reports: a Reset whose Box has been online 90 minutes since its last
 			received_at: minutesAgo(4 * 60),
 		},
 	]);
-	const page = await signedInPage(browser, who, "/sites/sim1");
+	const page = await signedInPage(browser, who, "/sites/sim1?tab=settings");
+	await openRarelyNeeded(page);
 	const errors = collectErrors(page);
 	await expect(page.getByTestId("reset-phase")).toHaveText(
 		"No result reported",
@@ -253,7 +269,8 @@ test("reset.one-at-a-time: a refused Reset says a Reset is already running", asy
 	browser,
 }) => {
 	await seedSite({ slug: "sim1" });
-	const page = await signedInPage(browser, who, "/sites/sim1");
+	const page = await signedInPage(browser, who, "/sites/sim1?tab=settings");
+	await openRarelyNeeded(page);
 	await page.getByRole("button", { name: "Reset", exact: true }).click();
 	await page
 		.getByRole("alertdialog")
@@ -274,7 +291,8 @@ test("backup.settings-shown: Show logins reveals the store URL, the Site's store
 	browser,
 }) => {
 	await seedSite({ slug: "sim1" });
-	const page = await signedInPage(browser, who, "/sites/sim1");
+	const page = await signedInPage(browser, who, "/sites/sim1?tab=settings");
+	await openRarelyNeeded(page);
 	const errors = collectErrors(page);
 	await page.getByRole("button", { name: "Show logins" }).click();
 	const store = page.getByTestId("store-login");

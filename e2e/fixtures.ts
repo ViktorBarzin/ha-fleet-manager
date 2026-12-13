@@ -217,3 +217,8 @@ export interface SeedBackupRow {
 export async function seedBackupStatus(rows: SeedBackupRow[]): Promise<void> {
 	await call("/backup-status", { rows });
 }
+
+/** Opens the Settings tab's closed "Rarely needed" section (page.settings-tab). */
+export async function openRarelyNeeded(page: Page): Promise<void> {
+	await page.getByTestId("rarely-needed").locator("summary").click();
+}
