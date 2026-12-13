@@ -69,12 +69,14 @@ export interface SeedSite {
 		port: number | null;
 		until: string;
 	}[];
+	/** The old slug, while the site list records the Site as renamed from it (a rename's steps 6 to 11). */
+	renamed_from?: string;
 	/** When the online state last changed; now when unset. */
 	changedAt?: string;
 }
 
-/** A Site's status row, as the worker writes it after a poll. */
-export async function seedSite({
+/** One element of `homelab fleet status --json` for a seeded Site. */
+function sitePayload({
 	slug,
 	online = true,
 	result = "ok",
@@ -82,32 +84,51 @@ export async function seedSite({
 	error,
 	disk,
 	blocked,
-	changedAt,
-}: SeedSite): Promise<void> {
+	renamed_from,
+}: SeedSite): Record<string, unknown> {
 	const domain = own ?? { domain: "example.com", host_prefix: "fleet-" };
-	await call("/site", {
-		payload: {
-			slug,
-			serial: "ABC1234",
-			hostname: `${domain.host_prefix}${slug}.${domain.domain}`,
-			domain: domain.domain,
-			host_prefix: domain.host_prefix,
-			follows_default: own === undefined,
-			online,
-			last_seen: new Date(Date.now() - 5 * 60_000).toISOString(),
-			run: {
-				result,
-				rc: result === "ok" ? 0 : 2,
-				finished_at: new Date(Date.now() - 20 * 60_000).toISOString(),
-				release: "4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d",
-				ha_version: "2026.12.1",
-				...disk,
-			},
-			error: error ?? null,
-			...(blocked === undefined ? {} : { blocked }),
+	return {
+		slug,
+		serial: "ABC1234",
+		hostname: `${domain.host_prefix}${slug}.${domain.domain}`,
+		domain: domain.domain,
+		host_prefix: domain.host_prefix,
+		follows_default: own === undefined,
+		online,
+		last_seen: new Date(Date.now() - 5 * 60_000).toISOString(),
+		run: {
+			result,
+			rc: result === "ok" ? 0 : 2,
+			finished_at: new Date(Date.now() - 20 * 60_000).toISOString(),
+			release: "4f1c2d3e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d",
+			ha_version: "2026.12.1",
+			...disk,
 		},
-		changed_at: changedAt ?? null,
+		error: error ?? null,
+		...(blocked === undefined ? {} : { blocked }),
+		...(renamed_from === undefined ? {} : { renamed_from }),
+	};
+}
+
+/** A Site's status row, as the worker writes it after a poll. */
+export async function seedSite(site: SeedSite): Promise<void> {
+	await call("/site", {
+		payload: sitePayload(site),
+		changed_at: site.changedAt ?? null,
 	});
+}
+
+/** The worker storing a complete status poll that returns these Sites; it moves a renamed Site's rows. */
+export async function poll(sites: SeedSite[]): Promise<void> {
+	await call("/poll", { sites: sites.map(sitePayload) });
+}
+
+/** The worker finishing every queued Request: done, or failed with this output. */
+export async function finishRequests(
+	state: "done" | "failed" = "done",
+	output = "",
+): Promise<void> {
+	await call("/finish-requests", { state, output });
 }
 
 export interface SeedEvent {

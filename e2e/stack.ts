@@ -9,8 +9,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startMockAuthentik } from "@viktorbarzin/auth/testing";
 import { migratedTestDatabase } from "@viktorbarzin/pg/testing";
+import { SQL } from "bun";
+import { drizzle } from "drizzle-orm/bun-sql";
 
 import { app } from "../src/app.config";
+import type { PolledSite } from "../src/lib/fleet";
+import * as schema from "../src/server/db/schema.server";
+import { storeStatus } from "../src/worker/status";
 
 const APP_DIR = resolve(import.meta.dir, "..");
 const adminUrl = process.env.TEST_DATABASE_URL;
@@ -25,6 +30,11 @@ const database = await migratedTestDatabase({
 	migrationsFolder: resolve(APP_DIR, "drizzle"),
 	lockKey: app.migrationLockKey,
 	prefix: "e2e_test",
+});
+// The worker's own status store, for /poll: it moves a renamed Site's rows.
+const workerDb = drizzle({
+	client: new SQL({ url: database.url, max: 1 }),
+	schema,
 });
 const mock = await startMockAuthentik({
 	clientId: app.slug,
@@ -263,15 +273,22 @@ const control = Bun.serve({
 			return Response.json({ ok: true });
 		}
 		if (pathname === "/finish-requests") {
-			// The worker running every queued Request, and telling the pages.
+			// The worker running every queued Request, done or failed with an output, and telling the pages.
+			const state = body.state === "failed" ? "failed" : "done";
+			const output = String(body.output ?? "");
 			await database.client.begin(async (tx) => {
-				await tx`update requests set state = 'done', finished_at = now() where state in ('queued', 'running')`;
+				await tx`update requests set state = ${state}, output = ${output}, finished_at = now() where state in ('queued', 'running')`;
 				const payload = JSON.stringify({
 					to: null,
 					event: { type: "invalidate", keys: [["requests"]], source: null },
 				});
 				await tx`select pg_notify(${app.realtimeChannel}, ${payload})`;
 			});
+			return Response.json({ ok: true });
+		}
+		if (pathname === "/poll") {
+			// The worker storing a complete status poll, as storeStatus does.
+			await storeStatus(workerDb, body.sites as PolledSite[], new Date(), true);
 			return Response.json({ ok: true });
 		}
 		if (pathname === "/fail-requests") {

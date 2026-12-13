@@ -26,6 +26,7 @@ import {
 	enqueue,
 	enqueueDefaultDomain,
 	enqueueEnroll,
+	enqueueRename,
 	enqueueReset,
 	enqueueSiteDomain,
 	getPlan,
@@ -40,6 +41,7 @@ import {
 	savePlan,
 	withdrawReset,
 } from "./fleet.server";
+import { siteRename } from "./rename.server";
 
 const ID = "0123456789abcdef0123456789abcdef";
 
@@ -396,6 +398,361 @@ describe.skipIf(!adminUrl)("the domains", () => {
 		expect(
 			(await t.db.select().from(requests)).map((r) => r.requestedBy).sort(),
 		).toEqual(["anna", "boris"]);
+	});
+});
+
+describe.skipIf(!adminUrl)("renaming a Site", () => {
+	const STEP7 =
+		"site-a: failed at step 7 (apply): exit 1\nrun the same command again to finish";
+
+	async function sites(...slugs: string[]) {
+		for (const slug of slugs)
+			await t.db
+				.insert(siteStatus)
+				.values({ slug, payload: site(slug), changedAt: T0, polledAt: T0 });
+	}
+
+	async function stored() {
+		return (await t.db.select().from(requests).orderBy(requests.id)).map(
+			(r) => [r.kind, r.slug, r.args, r.requestedBy],
+		);
+	}
+
+	async function finish(state: "done" | "failed", output = "") {
+		await t.db
+			.update(requests)
+			.set({ state, output })
+			.where(eq(requests.state, "queued"));
+	}
+
+	test("rename.request: a rename queues one rename Request with the new slug", async () => {
+		await sites("site-a");
+		await enqueueRename(t.db, "anna", "site-a", "site-b");
+		expect(await stored()).toEqual([
+			["rename", "site-a", { to: "site-b" }, "anna"],
+		]);
+	});
+
+	test("rename.slug-rules, rename.slug-free: a bad, current, used or planned slug is refused and nothing queued", async () => {
+		await sites("site-a", "site-b");
+		await t.db.insert(plannedSites).values({
+			slug: "site-c",
+			profile: "wyse-5070",
+			timezone: "Europe/Sofia",
+			createdBy: "anna",
+		});
+		const refused: [string, string, string][] = [
+			["site-a", "Bad_Name", "The new slug takes 2 to 31 characters"],
+			["site-a", "site-a", "site-a is the Site's current slug."],
+			["site-a", "site-b", "The slug site-b is in use by another Site."],
+			["site-a", "site-c", "The slug site-c is in use by a planned Site."],
+			["site-x", "site-y", "site-x is not a Site in the fleet."],
+		];
+		for (const [slug, to, reason] of refused)
+			await expect(enqueueRename(t.db, "anna", slug, to)).rejects.toThrow(
+				reason,
+			);
+		expect(await stored()).toEqual([]);
+	});
+
+	test("rename.one-at-a-time: a queued rename refuses another rename and a domain change, and the other way round", async () => {
+		await sites("site-a", "site-d");
+		await storeDomains([["b.example", "active"]]);
+		const queued =
+			"A rename of site-a to site-b is already queued. Wait for it to finish";
+		const results = await Promise.allSettled([
+			enqueueRename(t.db, "anna", "site-a", "site-b"),
+			enqueueRename(t.db, "anna", "site-a", "site-b"),
+		]);
+		expect(results.map((r) => r.status).sort()).toEqual([
+			"fulfilled",
+			"rejected",
+		]);
+		await expect(
+			enqueueRename(t.db, "boris", "site-d", "site-e"),
+		).rejects.toThrow(queued);
+		await expect(
+			enqueueSiteDomain(t.db, "boris", "site-d", null),
+		).rejects.toThrow(queued);
+		await expect(
+			enqueueDefaultDomain(t.db, "boris", {
+				domain: "b.example",
+				host_prefix: "",
+			}),
+		).rejects.toThrow(queued);
+		await finish("done");
+		await enqueueSiteDomain(t.db, "boris", "site-d", null);
+		await expect(
+			enqueueRename(t.db, "anna", "site-d", "site-e"),
+		).rejects.toThrow("A domain change is already queued");
+		expect((await stored()).map((r) => r[0])).toEqual([
+			"rename",
+			"site-domain",
+		]);
+	});
+
+	test("rename.mark-blocks-applies: while a rename is queued or running, every change that applies Site settings is refused naming it; apply config is not", async () => {
+		await sites("site-a", "site-d");
+		await storeDomains([["b.example", "active"]]);
+		const id = await enqueueRename(t.db, "anna", "site-a", "site-b");
+		const queued =
+			"A rename of site-a to site-b is already queued. Wait for it to finish";
+		const blocked: (() => Promise<number>)[] = [
+			() => enqueue(t.db, "boris", { kind: "rotate", slug: "site-d" }),
+			() => enqueue(t.db, "boris", { kind: "remove", slug: "site-d" }),
+			() =>
+				enqueue(t.db, "boris", {
+					kind: "exempt",
+					slug: "site-d",
+					address: "192.168.1.50",
+					action: "add",
+				}),
+			() =>
+				enqueueEnroll(t.db, "boris", {
+					...PLAN,
+					slug: "site-e",
+					service_tag: "ABC1234",
+				}),
+			() => enqueueSiteDomain(t.db, "boris", "site-d", null),
+			() =>
+				enqueueDefaultDomain(t.db, "boris", {
+					domain: "b.example",
+					host_prefix: "",
+				}),
+			() => enqueueRename(t.db, "boris", "site-d", "site-e"),
+		];
+		for (const state of ["queued", "running"] as const) {
+			await t.db.update(requests).set({ state }).where(eq(requests.id, id));
+			for (const queue of blocked)
+				await expect(queue()).rejects.toThrow(queued);
+		}
+		await enqueue(t.db, "boris", { kind: "run", slug: "site-d" });
+		expect((await stored()).map((r) => r[0])).toEqual(["rename", "run"]);
+	});
+
+	test("rename.mark-blocks-applies: a rename that stopped blocks nothing in the fleet manager, whatever step it stopped at", async () => {
+		await sites("site-b", "site-d");
+		for (const output of [
+			STEP7,
+			"site-a: failed at step 1 (box): the Box could not be reached\nrun the same command again to finish",
+		]) {
+			await t.db.delete(requests);
+			await t.db.insert(requests).values({
+				kind: "rename",
+				slug: "site-a",
+				args: { to: "site-b" },
+				requestedBy: "anna",
+				state: "failed",
+				output,
+			});
+			await enqueue(t.db, "boris", { kind: "rotate", slug: "site-d" });
+			await enqueueSiteDomain(t.db, "boris", "site-d", null);
+			await finish("done");
+		}
+	});
+
+	test("rename.resume, rename.pair-checked: Finish rename queues the same pair under either slug; another pair is refused", async () => {
+		// The rename stopped after the site list moved: the fleet holds site-b.
+		await sites("site-b");
+		await t.db.insert(requests).values({
+			kind: "rename",
+			slug: "site-b",
+			args: { to: "site-b", from: "site-a" },
+			requestedBy: "anna",
+			state: "failed",
+			output: STEP7,
+		});
+		// Only the pair the fleet's record holds passes for the old slug.
+		await expect(
+			enqueueRename(t.db, "boris", "site-a", "site-c"),
+		).rejects.toThrow("site-a is not a Site in the fleet.");
+		await enqueueRename(t.db, "boris", "site-a", "site-b");
+		expect((await stored()).at(-1)).toEqual([
+			"rename",
+			"site-a",
+			{ to: "site-b" },
+			"boris",
+		]);
+		// It stopped before the site list moved: the fleet still holds site-a.
+		await t.db.delete(requests);
+		await t.db.delete(siteStatus);
+		await sites("site-a");
+		await t.db.insert(requests).values({
+			kind: "rename",
+			slug: "site-a",
+			args: { to: "site-b" },
+			requestedBy: "anna",
+			state: "failed",
+			output: "worker restarted",
+		});
+		await enqueueRename(t.db, "boris", "site-a", "site-b");
+	});
+
+	test("rename.resume, rename.reports-step: a failed rename that changed something offers Finish rename on the old page, and on the new one once its rows moved; one that changed nothing shows only on its old page, with its reason", async () => {
+		await sites("site-a", "site-b");
+		await t.db.insert(requests).values({
+			kind: "rename",
+			slug: "site-a",
+			args: { to: "site-b" },
+			requestedBy: "anna",
+			state: "failed",
+			output:
+				"homelab: cannot rename site-a to site-b: the Site has 2 tunnels, so a domain move is unfinished; finish it by running the same homelab fleet domain command again; nothing changed\nexit code 1",
+		});
+		const refused = await siteRename(t.db, "site-a");
+		expect([refused?.unfinished, refused?.reason]).toEqual([
+			false,
+			"cannot rename site-a to site-b: the Site has 2 tunnels, so a domain move is unfinished; finish it by running the same homelab fleet domain command again; nothing changed",
+		]);
+		expect(await siteRename(t.db, "site-b")).toBeNull();
+		// It blocks nothing: the domain move it names can be finished.
+		await enqueueSiteDomain(t.db, "boris", "site-a", null);
+		await finish("done");
+		await t.db.insert(requests).values({
+			kind: "rename",
+			slug: "site-a",
+			args: { to: "site-c" },
+			requestedBy: "anna",
+			state: "failed",
+			output: `${STEP7}\nexit code 1`,
+		});
+		const step7 = {
+			to: "site-c",
+			unfinished: true,
+			reason: "site-a: failed at step 7 (apply): exit 1",
+		};
+		const view = async (slug: string) => {
+			const v = await siteRename(t.db, slug);
+			return v && { to: v.to, unfinished: v.unfinished, reason: v.reason };
+		};
+		expect(await view("site-a")).toEqual(step7);
+		// Until a poll shows site-c holds the renamed Site, its page does not show it.
+		expect(await view("site-c")).toBeNull();
+		await t.db
+			.update(requests)
+			.set({ slug: "site-c", args: { to: "site-c", from: "site-a" } })
+			.where(eq(requests.output, `${STEP7}\nexit code 1`));
+		await t.db.delete(siteStatus).where(eq(siteStatus.slug, "site-a"));
+		expect(await view("site-a")).toEqual(step7);
+		expect(await view("site-c")).toEqual(step7);
+	});
+
+	test("rename.resume, rename.reports-step: a Finish rename that changed nothing keeps Finish rename on the old page, with its own reason", async () => {
+		// Stopped at step 4: the mark is set and the fleet still lists site-a.
+		await sites("site-a");
+		await t.db.insert(requests).values({
+			kind: "rename",
+			slug: "site-a",
+			args: { to: "site-b" },
+			requestedBy: "anna",
+			state: "failed",
+			output:
+				"site-a: failed at step 4 (rename the tailnet node): Headscale answered 500\nrun the same command again to finish\nexit code 1",
+		});
+		const retries = [
+			[
+				"site-a: failed at step 1 (find the Box): the Box could not be reached\nrun the same command again to finish\nexit code 1",
+				"site-a: failed at step 1 (find the Box): the Box could not be reached",
+			],
+			[
+				"not run: the infra checkout could not be updated",
+				"not run: the infra checkout could not be updated",
+			],
+		];
+		for (const [output, reason] of retries) {
+			await enqueueRename(t.db, "boris", "site-a", "site-b");
+			await finish("failed", output);
+			const view = await siteRename(t.db, "site-a");
+			expect([view?.from, view?.to, view?.unfinished, view?.reason]).toEqual([
+				"site-a",
+				"site-b",
+				true,
+				reason,
+			]);
+			// The site list never moved to site-b, so its page shows none of it.
+			expect(await siteRename(t.db, "site-b")).toBeNull();
+		}
+		// Finish rename stays possible.
+		await enqueueRename(t.db, "boris", "site-a", "site-b");
+	});
+
+	test("rename.resume, rename.old-page: a Finish rename the CLI found already through shows the rename as done", async () => {
+		// Stopped at step 7; then the rename was finished at the devvm.
+		await sites("site-b");
+		await t.db.insert(requests).values({
+			kind: "rename",
+			slug: "site-b",
+			args: { to: "site-b", from: "site-a" },
+			requestedBy: "anna",
+			state: "failed",
+			output: STEP7,
+		});
+		await enqueueRename(t.db, "boris", "site-a", "site-b");
+		await finish(
+			"failed",
+			"homelab: cannot rename site-a to site-b: site site-b is already in the site list and the list does not record it as renamed from site-a; pick a slug no Site uses; nothing changed\nexit code 1",
+		);
+		for (const slug of ["site-a", "site-b"]) {
+			const view = await siteRename(t.db, slug);
+			expect([view?.state, view?.unfinished, view?.reason]).toEqual([
+				"done",
+				false,
+				null,
+			]);
+		}
+		// The pair is no longer unfinished: a rename of site-a is refused again.
+		await expect(
+			enqueueRename(t.db, "boris", "site-a", "site-b"),
+		).rejects.toThrow("site-a is not a Site in the fleet.");
+	});
+
+	test("rename.slug-free: a plan or an enroll of the new slug of a queued rename, or of one that stopped before its Site moved, is refused naming it", async () => {
+		await sites("site-a");
+		const plan = {
+			slug: "site-b",
+			profile: "wyse-5070",
+			location: "",
+			timezone: "Europe/Sofia",
+			own_domain: null,
+		};
+		const enroll = { ...plan, service_tag: "XYZ9876" };
+		await enqueueRename(t.db, "anna", "site-a", "site-b");
+		await expect(savePlan(t.db, "boris", plan)).rejects.toThrow(
+			"The slug site-b is the new slug of the rename of site-a, which is queued. Wait for it to finish; follow it in History.",
+		);
+		await expect(enqueueEnroll(t.db, "boris", enroll)).rejects.toThrow(
+			"site-a",
+		);
+		await finish("failed", "worker restarted");
+		const stopped =
+			"The slug site-b is the new slug of the unfinished rename of site-a. Finish that rename on site-a's page first.";
+		await expect(savePlan(t.db, "boris", plan)).rejects.toThrow(stopped);
+		await expect(enqueueEnroll(t.db, "boris", enroll)).rejects.toThrow(stopped);
+		expect(await t.db.select().from(plannedSites)).toEqual([]);
+		// Once site-a has left the fleet, the rename can no longer take site-b.
+		await t.db.delete(siteStatus);
+		await savePlan(t.db, "boris", plan);
+		await enqueueEnroll(t.db, "boris", enroll);
+	});
+
+	test("rename.old-page: the old slug's page points to the new one until a new Site or plan takes the old slug", async () => {
+		await sites("site-b");
+		await t.db.insert(requests).values({
+			kind: "rename",
+			slug: "site-b",
+			args: { to: "site-b", from: "site-a" },
+			requestedBy: "anna",
+			state: "done",
+		});
+		expect((await siteRename(t.db, "site-a"))?.to).toBe("site-b");
+		await t.db.insert(plannedSites).values({
+			slug: "site-a",
+			profile: "wyse-5070",
+			timezone: "Europe/Sofia",
+			createdBy: "boris",
+		});
+		expect(await siteRename(t.db, "site-a")).toBeNull();
+		expect((await siteRename(t.db, "site-b"))?.from).toBe("site-a");
 	});
 });
 

@@ -143,6 +143,7 @@ describe("parseRequest", () => {
 				address: "fd00:1::/64",
 				action: "remove",
 			},
+			{ kind: "rename", slug: "site-1", to: "site-2" },
 		] as const;
 		for (const request of requests) {
 			const { kind, slug, args } = requestColumns(request);
@@ -301,6 +302,32 @@ describe("parseRequest", () => {
 				action: "add",
 			},
 		});
+	});
+
+	test("rename.request: a rename stores the new slug as args.to", () => {
+		expect(
+			requestColumns({ kind: "rename", slug: "site-a", to: "site-b" }),
+		).toEqual({ kind: "rename", slug: "site-a", args: { to: "site-b" } });
+		expect(kindLabel("rename")).toBe("Rename");
+	});
+
+	test("rename.slug-rules: the worker refuses a new slug that breaks the rules, the current slug, or no Site", () => {
+		const refused: [string | null, unknown, string][] = [
+			[
+				"site-a",
+				{ to: "Bad_Name" },
+				"bad arguments for rename: to takes 2 to 31",
+			],
+			["site-a", { to: "site-a" }, "the new slug is the current one"],
+			["site-a", {}, "bad arguments for rename"],
+			["site-a", { to: "site-b", extra: "x" }, "bad arguments for rename"],
+			[null, { to: "site-b" }, "rename needs a site"],
+		];
+		for (const [slug, args, reason] of refused) {
+			const parsed = parseRequest("rename", slug, args);
+			expect(parsed.ok).toBe(false);
+			expect(parsed.ok ? "" : parsed.reason).toContain(reason);
+		}
 	});
 
 	test("the History labels every kind, and names one it no longer runs", () => {

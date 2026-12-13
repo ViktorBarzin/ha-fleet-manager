@@ -14,11 +14,12 @@ Validation, on the page and again in the worker (`rename.slug-rules`, `rename.sl
 - `to` differs from `slug`;
 - `to` is not a Site in `site_status` and not a row in `planned_sites`;
 - `slug` is a Site in `site_status`.
+- A plan or an enroll of a free slug is refused while it is the `to` of a `queued` or `running` rename, or of an unfinished rename whose rows have not moved and whose old slug is still a Site.
 - Exception for "Finish rename" (`rename.resume`): a pair equal to the newest `failed` rename Request's old and new slug is accepted, whichever of the two `site_status` holds by then.
 
 ## Rows that move from the old slug to the new one (`rename.history`)
 
-Run by the status store inside the poll's transaction, before it stores the poll, for each `done` or `failed` rename whose old slug is absent from the poll and whose new slug is present. The rename is found by `args.from` once moved, or by `slug` before. The move is idempotent: with no rows under the old slug it changes nothing, so it runs at every such poll and also catches rows an old browser tab writes later.
+Run by the status store inside the poll's transaction, before it stores the poll, for each rename that moved the Site in the fleet and whose old slug is absent from the poll and whose new slug is present. A rename moved the Site when it is `done`, or `failed` after changing something (not `refused:` or `not run:` by the worker, not stopped at step 1, and not refused by the CLI before step 1: exit code 1 with no `failed at step` line) and the poll confirms the pair: the new slug's row has `renamed_from` equal to the old slug, or the new slug has no stored row and has the `serial` the old slug's stored row has. A rename no Request records (one run with `homelab fleet rename` at the devvm) moves too when the new slug's row has `renamed_from` equal to the old slug; the Service tag alone does not confirm it, since a Box retired and enrolled again under another slug has the same one. A devvm rename that finishes between two polls is therefore not moved. For a rename it moves, the status store inserts a rename Request for it, `requested_by` `homelab fleet`, `args` `{to, from}`: `failed` while the new slug's row has `renamed_from`, `done` once it has neither `renamed_from` nor `renaming_to`. That `done` Request also ends a stopped rename whose rows moved, when the poll shows the new slug without `renamed_from`. The move runs once per rename: it sets `args.from` on the rename Request, and a rename with `args.from` moves nothing again, so a later Site planned or enrolled under the old slug keeps its own rows. A Finish rename of a pair whose rows an earlier attempt already moved (no done rename of the pair in between) moves only its own Request row. A row an old browser tab writes under the old slug after the move stays there.
 
 | Table | Key | Move |
 |---|---|---|
@@ -26,10 +27,10 @@ Run by the status store inside the poll's transaction, before it stores the poll
 | `box_events` | `(slug, id)`, unique `(slug, at, kind, message)` | delete new-slug rows that duplicate an old-slug row, then update |
 | `requests` | `slug` | update every row, the rename Request too; its `args.to` keeps the new slug and the output names both |
 | `reveals` | `slug` | update |
-| `planned_sites` | `slug` PK | update if present |
-| `site_photos` | `slug` PK | update; a photo under the new slug is kept and the old one is deleted |
+| `planned_sites` | `slug` PK | update if present, replacing a plan under the new slug |
+| `site_photos` | `slug` PK | delete a photo under the new slug, such as one a removed Site left, then update |
 
-The old slug's page finds the rename by `requests.kind = 'rename'` and `args.from` (added at the move) and links to `args.to` (`rename.old-page`).
+The old slug's page finds the rename by `requests.kind = 'rename'` and `args.from` (added at the move) and links to `args.to` (`rename.old-page`), until a new Site or plan holds the old slug.
 
 ## Fleet parts the CLI renames
 

@@ -62,7 +62,7 @@ A Fleet admin types a slug that breaks the slug rules, is already used by anothe
 2. **Given** a rename to the slug of another Site or a planned Site, **When** the admin queues it, **Then** the page refuses it and says the slug is in use.
 3. **Given** a rename to the Site's current slug, **When** the admin queues it, **Then** the page refuses it.
 4. **Given** another domain change or rename is queued or running, **When** the admin queues a rename, **Then** the page refuses it and says which change is in progress.
-5. **Given** a rename that failed and is not finished, **When** a Fleet admin queues another change that applies Site settings, **Then** it is refused, and the message names the unfinished rename.
+5. **Given** a rename that stopped while its mark is set, **When** any other change tries to apply Site settings, **Then** it is refused, and the message names the rename and how to finish it.
 
 ---
 
@@ -83,7 +83,7 @@ A Fleet admin types a slug that breaks the slug rules, is already used by anothe
 - **rename.slug-rules**: The new slug MUST follow the same rules as the slug of a new Site, and the fleet manager and the worker MUST each refuse one that does not.
 - **rename.slug-free**: The new slug MUST NOT be the slug of another Site or of a planned Site, and MUST differ from the current slug.
 - **rename.one-at-a-time**: A rename MUST be refused while another domain change or rename is queued or running in the fleet, and a domain change MUST be refused while a rename is queued or running.
-- **rename.blocks-applies**: While a rename is unfinished, every other change that applies Site settings MUST be refused, by the fleet manager, the CLI and the infra pipeline alike, with a message that names the rename.
+- **rename.mark-blocks-applies**: From the moment a rename marks the Site until the site list holds the new slug, every other apply of Site settings MUST be refused, by the CLI and the infra pipeline alike, with a message that names the rename and the command that finishes it. The fleet manager refuses other Site changes only while a rename is queued or running; a rename that stopped later reaches the admin as a failed Request and a "Finish rename" button.
 - **rename.single-tunnel**: A rename MUST be refused while the Site has an unfinished domain move.
 - **rename.box-first**: A rename MUST first check that the Box can be reached, and a Box that cannot be reached MUST stop the rename with no change made.
 - **rename.box-names**: The Box's own host name, its tailnet name and the slug and Site config repo address it keeps MUST change to the new slug.

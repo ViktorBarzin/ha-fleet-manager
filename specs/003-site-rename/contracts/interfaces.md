@@ -23,8 +23,8 @@ Each step checks whether it is already done and then skips it (`rename.resume`).
 | 5 | Claim `stack:ha-fleet`, then `state mv` every address keyed `<old>` or `<old>/<gen>` to the `<new>` key, and `state rm` the old `gitea_repository_file` | `state list` has no `<old>` address |
 | 6 | Write `_sites` with check-and-set: the old value under `<new>` with `renamed_from: <old>` and no `renaming_to`, `<old>` removed | `_sites` holds `<new>` and not `<old>` |
 | 7 | `homelab tf apply ha-fleet` | apply exits 0 |
-| 8 | `PATCH /api/admin/entries/<serial>` on the boot server | the entry's slug is `<new>` |
-| 9 | Wait for `https://<prefix><new>.<domain>/manifest.json` to answer 200, three times in a row, at most 3 minutes | 200 three times |
+| 8 | `PATCH /api/admin/entries/<serial>` on the boot server; an entry that is armed and unclaimed also gets a new bundle for `<new>` through the PUT a tunnel rotation uses | the entry's slug is `<new>`, and an armed entry's bundle names `<new>` |
+| 9 | Wait for `https://<prefix><new>.<domain>/manifest.json` to answer 200 or 502, three times in a row, at most 3 minutes. 502 means the tunnel reaches the Box and Home Assistant does not answer, which a rename does not fix | 200 or 502 three times |
 | 10 | Check that the Forgejo repo `site-<new>` exists, then `fleet-ops rename` again with no previous URL | the bundle has no `site_repo_ssh_prev` |
 | 11 | Read `.../_recovery/<new>`, destroy `.../_recovery/<old>`, remove `renamed_from` from `_sites[<new>]` | the old path is absent and the field is gone |
 
@@ -65,6 +65,12 @@ Admin token only. Body `{"slug": "<new>"}`, checked against the slug pattern. Se
 
 - **Request kind `rename`**: `slug` is the current slug, `args` is `{"to": "<new>"}`. It is queued through `enqueueDomainChange`, whose lock and in-progress check include `rename`. The worker runs `homelab fleet rename <slug> <to>` with no shell. `rename` is in `POLL_AFTER`.
 - **Site page**: a Rename card with two fields, "New slug" and "Type <current slug> to confirm", and a button that queues the Request. The page shows the refusals of `rename.slug-rules` and `rename.slug-free` under the field.
-- **Finish rename**: when the newest rename Request that names this Site, as `slug`, `args.from` or `args.to`, is `failed`, the Site page shows "Finish rename to <new>". It queues the same pair again; the page's checks accept a pair that matches that failed Request.
+- **Finish rename**: when the newest rename Request that names this Site, as `slug`, `args.from` or `args.to` (`args.to` only once its rows moved), is `failed` after changing something, the Site page shows "Finish rename to <new>". It queues the same pair again; the page's checks accept a pair that matches that failed Request. A failure that changed nothing (`refused:`, `not run:`, step 1, or exit 1 with no `failed at step` line) shows its reason on the old slug's page and keeps the Rename card.
 - **Old slug page**: "This Site was renamed to <new>", linking to `/sites/<new>` (`rename.old-page`).
-- **Status store**: in the poll's transaction and before storing it, moves the rows of each `done` or `failed` rename whose old slug is absent from the poll and whose new slug is present; it never deletes them (`rename.history-kept`).
+- **Status store**: in the poll's transaction and before storing it, moves the rows of each `done` rename, and each `failed` one that changed something and that the poll confirms (the new slug's `renamed_from` is the old slug, or the new slug is new and has the old slug's Service tag), whose old slug is absent from the poll and whose new slug is present, once per rename; it never deletes them (`rename.history-kept`). A rename that no Request records, such as one run at the devvm, moves only when the new slug's `renamed_from` is the old slug (the Service tag alone also matches a Box retired and enrolled again under another slug), and gets a rename Request by `homelab fleet`: `failed` while `renamed_from` is set, `done` once it is gone.
+
+## Who blocks what (`rename.mark-blocks-applies`)
+
+- The CLI and the stack precondition refuse every other apply while any Site has `renaming_to` (steps 2 to 6). After step 6 the state and the site list agree, so other applies are safe and run.
+- The fleet manager refuses other Site-changing Requests only while a rename Request is `queued` or `running`. It keeps no "unfinished" state of its own: a stopped rename is a `failed` Request, and the Site page offers "Finish rename" for the newest failed rename of that Site that changed something. A CLI refusal caused by the mark reaches the admin as the failed Request's output.
+- The row move runs once per pair: a Finish Request of a pair whose rows already moved moves nothing more.

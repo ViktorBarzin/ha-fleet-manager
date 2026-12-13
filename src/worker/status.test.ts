@@ -6,7 +6,7 @@ import {
 	expect,
 	test,
 } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 
 import type {
 	BoxEvent,
@@ -15,11 +15,16 @@ import type {
 	SiteStatus,
 } from "#/lib/fleet";
 import {
+	backupStatus,
 	boxEvents,
 	domainList,
 	plannedSites,
+	requests,
+	reveals,
+	sitePhotos,
 	siteStatus,
 } from "#/server/db/schema.server";
+import { siteRename } from "#/server/rename.server";
 import { adminUrl, testDb } from "#/test/db";
 import {
 	historyCursors,
@@ -76,6 +81,23 @@ describe("parseStatusOutput", () => {
 		const parsed = parseStatusOutput(out);
 		expect(parsed.ok && parsed.sites.map((s) => s.slug)).toEqual(["site-1"]);
 		expect(parsed.ok && parsed.rejected).toBe(1);
+	});
+
+	test("rename.history-kept: keeps renaming_to and renamed_from, and drops a row whose value is not a slug", () => {
+		const out = JSON.stringify([
+			{ ...site("site-1"), renaming_to: "site-2" },
+			{ ...site("site-3"), renamed_from: "site-0" },
+			{ ...site("site-4"), renamed_from: "Bad_Name" },
+		]);
+		const parsed = parseStatusOutput(out);
+		expect(parsed).toEqual({
+			ok: true,
+			sites: [
+				{ ...site("site-1"), renaming_to: "site-2" },
+				{ ...site("site-3"), renamed_from: "site-0" },
+			],
+			rejected: 1,
+		});
 	});
 
 	test.each([
@@ -173,6 +195,10 @@ beforeEach(async () => {
 	await t.db.delete(plannedSites);
 	await t.db.delete(domainList);
 	await t.db.delete(boxEvents);
+	await t.db.delete(requests);
+	await t.db.delete(reveals);
+	await t.db.delete(sitePhotos);
+	await t.db.delete(backupStatus);
 });
 
 describe.skipIf(!adminUrl)("storeStatus", () => {
@@ -477,5 +503,496 @@ describe.skipIf(!adminUrl)("storeStatus and the Box history", () => {
 		await storeStatus(t.db, [site("site-1", { blocked: [] })], t1, true);
 		const [now] = await t.db.select().from(siteStatus);
 		expect(now?.payload.blocked).toEqual([]);
+	});
+});
+
+describe.skipIf(!adminUrl)("storeStatus after a rename", () => {
+	const t0 = new Date("2026-12-09T10:00:00Z");
+	const t1 = new Date("2026-12-09T10:10:00Z");
+	const STEP7 =
+		"site-a: failed at step 7 (apply): exit 1\nrun the same command again to finish";
+	const moved = event({ at: "2026-12-09T09:40:00.000Z", message: "later" });
+
+	async function rename(
+		from: string,
+		to: string,
+		state = "done",
+		output = "",
+	): Promise<number> {
+		const [row] = await t.db
+			.insert(requests)
+			.values({
+				kind: "rename",
+				slug: from,
+				args: { to },
+				requestedBy: "anna",
+				state,
+				output,
+			})
+			.returning({ id: requests.id });
+		if (!row) throw new Error("no row");
+		return row.id;
+	}
+
+	async function photo(slug: string, by: string) {
+		await t.db.insert(sitePhotos).values({
+			slug,
+			photo: new Uint8Array([1]),
+			photoType: "image/jpeg",
+			thumb: new Uint8Array([1]),
+			thumbType: "image/jpeg",
+			updatedBy: by,
+			updatedAt: t0,
+		});
+	}
+
+	/** The old Site with its history, a Request, a reveal and a photo. */
+	async function oldSite(slug: string) {
+		await storeStatus(
+			t.db,
+			[
+				{
+					...site(slug),
+					events: [event(), moved],
+					history_cursor: "s=1;i=2",
+				},
+			],
+			t0,
+			true,
+		);
+		await t.db
+			.insert(requests)
+			.values({ kind: "run", slug, requestedBy: "anna", state: "done" });
+		await t.db.insert(reveals).values({ who: "anna", slug });
+		await photo(slug, "anna");
+	}
+
+	async function where() {
+		const [status, events, reqs, shown, photos] = await Promise.all([
+			t.db.select().from(siteStatus).orderBy(siteStatus.slug),
+			t.db.select().from(boxEvents).orderBy(boxEvents.id),
+			t.db.select().from(requests).orderBy(requests.id),
+			t.db.select().from(reveals),
+			t.db.select().from(sitePhotos),
+		]);
+		return {
+			status: status.map((r) => [r.slug, r.historyCursor]),
+			events: events.map((r) => [r.slug, r.message]),
+			requests: reqs.map((r) => [r.kind, r.slug, r.args]),
+			reveals: shown.map((r) => r.slug),
+			photos: photos.map((r) => [r.slug, r.updatedBy]),
+		};
+	}
+
+	test("rename.history: a poll with the new slug and not the old moves every row of the Site first", async () => {
+		await oldSite("site-a");
+		await t.db
+			.insert(backupStatus)
+			.values({ slug: "site-a", bytes: 7, readAt: t0 });
+		await rename("site-a", "site-b");
+		// The Box answers under its new slug with one event already stored and one new.
+		await storeStatus(
+			t.db,
+			[{ ...site("site-b"), events: [moved, event({ message: "new" })] }],
+			t1,
+			true,
+		);
+		expect(await where()).toEqual({
+			status: [["site-b", "s=1;i=2"]],
+			events: [
+				["site-b", event().message],
+				["site-b", "later"],
+				["site-b", "new"],
+			],
+			requests: [
+				["run", "site-b", {}],
+				["rename", "site-b", { to: "site-b", from: "site-a" }],
+			],
+			reveals: ["site-b"],
+			photos: [["site-b", "anna"]],
+		});
+		// Its status is the new poll's, its changed_at the old row's.
+		const [row] = await t.db.select().from(siteStatus);
+		expect(row?.payload).toEqual(site("site-b"));
+		expect(row?.changedAt).toEqual(t0);
+		// The backup row follows until the next store read rewrites it.
+		const backups = await t.db.select().from(backupStatus);
+		expect(backups.map((b) => [b.slug, b.bytes])).toEqual([["site-b", 7]]);
+	});
+
+	test("rename.history: the move is idempotent and runs once per rename", async () => {
+		await oldSite("site-a");
+		await rename("site-a", "site-b");
+		await storeStatus(t.db, [site("site-b")], t1, true);
+		const once = await where();
+		await storeStatus(t.db, [site("site-b")], t1, true);
+		expect(await where()).toEqual(once);
+	});
+
+	test("rename.history: a new Site under a done rename's old slug keeps its plan, photo and enroll", async () => {
+		await oldSite("site-a");
+		await rename("site-a", "site-b");
+		await storeStatus(t.db, [site("site-b")], t1, true);
+		const renamed = await where();
+		// The freed slug is planned again, with a photo and a queued enroll.
+		await t.db.insert(plannedSites).values({
+			slug: "site-a",
+			profile: "wyse-5070",
+			timezone: "Europe/Sofia",
+			createdBy: "boris",
+		});
+		await photo("site-a", "boris");
+		await t.db.insert(requests).values({
+			kind: "enroll",
+			slug: "site-a",
+			args: { service_tag: "ABC1234" },
+			requestedBy: "boris",
+		});
+		await storeStatus(t.db, [site("site-b")], t1, true);
+		const after = await where();
+		expect(after.photos).toEqual([...renamed.photos, ["site-a", "boris"]]);
+		expect(after.requests.at(-1)).toEqual([
+			"enroll",
+			"site-a",
+			{ service_tag: "ABC1234" },
+		]);
+		expect((await t.db.select().from(plannedSites)).map((r) => r.slug)).toEqual(
+			["site-a"],
+		);
+		// Enrolled and then removed again: its rows go as a removed Site's do.
+		await storeStatus(t.db, [site("site-a"), site("site-b")], t1, true);
+		await storeStatus(t.db, [site("site-b")], t1, true);
+		expect((await where()).status).toEqual([["site-b", "s=1;i=2"]]);
+	});
+
+	test("rename.history: a rename that changed nothing moves nothing, even when a later Site takes its new slug", async () => {
+		const nothing = [
+			"refused: The slug site-b is in use by a planned Site.",
+			"site-a: failed at step 1 (find the Box): the Box could not be reached\nrun the same command again to finish\nexit code 1",
+			"homelab: cannot rename site-a to site-b: the Site has 2 tunnels, so a domain move is unfinished; finish it by running the same homelab fleet domain command again; nothing changed\nexit code 1",
+		];
+		for (const output of nothing) {
+			await t.db.delete(requests);
+			await t.db.delete(siteStatus);
+			await t.db.delete(boxEvents);
+			await t.db.delete(reveals);
+			await t.db.delete(sitePhotos);
+			await oldSite("site-a");
+			await rename("site-a", "site-b", "failed", output);
+			// site-a is removed and a new Box is enrolled as site-b.
+			await storeStatus(
+				t.db,
+				[site("site-b", { serial: "XYZ9876" })],
+				t1,
+				true,
+			);
+			const after = await where();
+			expect(after.status).toEqual([["site-b", null]]);
+			expect(after.events).toEqual([]);
+			expect(after.requests.map((r) => r.slice(0, 2))).toEqual([
+				["run", "site-a"],
+				["rename", "site-a"],
+			]);
+			expect(after.reveals).toEqual(["site-a"]);
+			expect(after.photos).toEqual([["site-a", "anna"]]);
+		}
+	});
+
+	test("rename.history: where a key collides the old slug's rows win: its status cursor and its photo; a shared event is kept once", async () => {
+		await oldSite("site-a");
+		// A poll stored the new slug before the rename was marked failed.
+		await t.db.insert(siteStatus).values({
+			slug: "site-b",
+			payload: site("site-b"),
+			changedAt: t1,
+			polledAt: t1,
+			historyCursor: "s=1;i=9",
+		});
+		await t.db.insert(boxEvents).values({
+			slug: "site-b",
+			at: new Date(moved.at),
+			kind: moved.kind,
+			message: moved.message,
+			clockSet: true,
+			receivedAt: t1,
+		});
+		await photo("site-b", "boris");
+		await rename("site-a", "site-b", "failed", STEP7);
+		await storeStatus(
+			t.db,
+			[{ ...site("site-b"), renamed_from: "site-a" }],
+			t1,
+			true,
+		);
+		const after = await where();
+		expect(after.status).toEqual([["site-b", "s=1;i=2"]]);
+		expect(after.events).toEqual([
+			["site-b", event().message],
+			["site-b", "later"],
+		]);
+		// The photo a removed site-b left gives way to the renamed Site's own.
+		expect(after.photos).toEqual([["site-b", "anna"]]);
+	});
+
+	test("rename.history: a Finish rename of a pair whose rows moved moves only its own Request; a Site planned under the freed slug keeps its rows", async () => {
+		await oldSite("site-a");
+		await rename("site-a", "site-b", "failed", STEP7);
+		await storeStatus(
+			t.db,
+			[{ ...site("site-b"), renamed_from: "site-a" }],
+			t1,
+			true,
+		);
+		const renamed = await where();
+		// A new Site is planned under the freed slug, with a photo.
+		await t.db.insert(plannedSites).values({
+			slug: "site-a",
+			profile: "wyse-5070",
+			timezone: "Europe/Sofia",
+			createdBy: "boris",
+		});
+		await photo("site-a", "boris");
+		const step1 = await rename(
+			"site-a",
+			"site-b",
+			"failed",
+			"site-a: failed at step 1 (find the Box): the Box could not be reached\nrun the same command again to finish\nexit code 1",
+		);
+		const finish = await rename("site-a", "site-b", "done");
+		await storeStatus(t.db, [site("site-b")], t1, true);
+		const after = await where();
+		expect(after.photos).toEqual([...renamed.photos, ["site-a", "boris"]]);
+		expect((await t.db.select().from(plannedSites)).map((r) => r.slug)).toEqual(
+			["site-a"],
+		);
+		expect(after.status).toEqual(renamed.status);
+		expect(after.events).toEqual(renamed.events);
+		const finishes = await t.db
+			.select()
+			.from(requests)
+			.where(inArray(requests.id, [step1, finish]))
+			.orderBy(requests.id);
+		expect(finishes.map((r) => [r.slug, r.args])).toEqual([
+			["site-b", { to: "site-b", from: "site-a" }],
+			["site-b", { to: "site-b", from: "site-a" }],
+		]);
+		await storeStatus(t.db, [site("site-b")], t1, true);
+		expect(await where()).toEqual(after);
+	});
+
+	test("rename.history-kept: a poll after a failed rename deletes the history of neither slug, and a queued Finish rename keeps its pair", async () => {
+		await oldSite("site-a");
+		await rename("site-a", "site-b", "failed", STEP7);
+		const finish = await rename("site-a", "site-b", "queued");
+		await storeStatus(
+			t.db,
+			[
+				{ ...site("site-b"), renamed_from: "site-a" },
+				site("site-c", { serial: "XYZ9876" }),
+			],
+			t1,
+			true,
+		);
+		const after = await where();
+		expect(after.events.map((e) => e[0])).toEqual(["site-b", "site-b"]);
+		expect(after.status).toEqual([
+			["site-b", "s=1;i=2"],
+			["site-c", null],
+		]);
+		const [queued] = await t.db
+			.select()
+			.from(requests)
+			.where(eq(requests.id, finish));
+		expect([queued?.slug, queued?.args]).toEqual(["site-a", { to: "site-b" }]);
+		// While the rename stopped before the site list moved, the old slug stays.
+		await t.db.delete(requests);
+		await t.db.delete(siteStatus);
+		await t.db.delete(boxEvents);
+		await oldSite("site-a");
+		await rename("site-a", "site-b", "failed", STEP7);
+		await storeStatus(t.db, [site("site-a")], t1, true);
+		expect((await where()).events.map((e) => e[0])).toEqual([
+			"site-a",
+			"site-a",
+		]);
+	});
+
+	test("rename.history: a Site renamed twice between polls moves to its last slug; a rename back moves it home", async () => {
+		await oldSite("site-a");
+		await rename("site-a", "site-b");
+		await rename("site-b", "site-c");
+		await storeStatus(t.db, [site("site-c")], t1, true);
+		let after = await where();
+		expect(after.status).toEqual([["site-c", "s=1;i=2"]]);
+		expect(after.events.map((e) => e[0])).toEqual(["site-c", "site-c"]);
+		expect(after.requests.map((r) => r.slice(0, 2))).toEqual([
+			["run", "site-c"],
+			["rename", "site-c"],
+			["rename", "site-c"],
+		]);
+		// Renamed back to its first slug: the rows go home, each rename keeps its pair.
+		await rename("site-c", "site-a");
+		await storeStatus(t.db, [site("site-a")], t1, true);
+		after = await where();
+		expect(after.status).toEqual([["site-a", "s=1;i=2"]]);
+		expect(after.requests).toEqual([
+			["run", "site-a", {}],
+			["rename", "site-a", { to: "site-b", from: "site-a" }],
+			["rename", "site-a", { to: "site-c", from: "site-b" }],
+			["rename", "site-a", { to: "site-a", from: "site-c" }],
+		]);
+	});
+
+	const OTHER_BOX = "XYZ9876";
+
+	test("rename.history-kept: a failed rename moves rows only when the poll confirms the pair; another Box under the new slug keeps its own rows", async () => {
+		await oldSite("site-a");
+		await rename("site-a", "site-b", "failed", "worker restarted");
+		// Nothing moved in the fleet; later a new Box takes site-b, with a
+		// plan and a photo, and site-a is removed.
+		await t.db.insert(plannedSites).values({
+			slug: "site-b",
+			profile: "wyse-5070",
+			timezone: "Europe/Sofia",
+			createdBy: "boris",
+		});
+		await photo("site-b", "boris");
+		await storeStatus(t.db, [site("site-a")], t1, true);
+		await storeStatus(
+			t.db,
+			[site("site-a"), site("site-b", { serial: OTHER_BOX })],
+			t1,
+			true,
+		);
+		await storeStatus(t.db, [site("site-b", { serial: OTHER_BOX })], t1, true);
+		const after = await where();
+		expect(after.status).toEqual([["site-b", null]]);
+		expect(after.events).toEqual([]);
+		expect(after.photos).toEqual([
+			["site-a", "anna"],
+			["site-b", "boris"],
+		]);
+		expect(after.requests.map((r) => r.slice(0, 2))).toEqual([
+			["run", "site-a"],
+			["rename", "site-a"],
+		]);
+		expect(await siteRename(t.db, "site-b")).toBeNull();
+	});
+
+	test("rename.history-kept: a rename run with homelab fleet rename outside the fleet manager keeps the Site's history and is recorded once", async () => {
+		await oldSite("site-a");
+		// Polled while the rename is between step 6 and its last step.
+		const between = [{ ...site("site-b"), renamed_from: "site-a" }];
+		await storeStatus(t.db, between, t1, true);
+		const first = await where();
+		expect(first.status).toEqual([["site-b", "s=1;i=2"]]);
+		expect(first.events.map((e) => e[0])).toEqual(["site-b", "site-b"]);
+		expect(first.reveals).toEqual(["site-b"]);
+		expect(first.photos).toEqual([["site-b", "anna"]]);
+		expect(first.requests).toEqual([
+			["run", "site-b", {}],
+			["rename", "site-b", { to: "site-b", from: "site-a" }],
+		]);
+		let view = await siteRename(t.db, "site-b");
+		expect([view?.state, view?.unfinished, view?.requestedBy]).toEqual([
+			"failed",
+			true,
+			"homelab fleet",
+		]);
+		await storeStatus(t.db, between, t1, true);
+		expect(await where()).toEqual(first);
+		// Its last step drops renamed_from: the rename is finished.
+		await storeStatus(t.db, [site("site-b")], t1, true);
+		await storeStatus(t.db, [site("site-b")], t1, true);
+		const states = await t.db
+			.select({ state: requests.state })
+			.from(requests)
+			.where(eq(requests.kind, "rename"))
+			.orderBy(requests.id);
+		expect(states.map((r) => r.state)).toEqual(["failed", "done"]);
+		view = await siteRename(t.db, "site-b");
+		expect([view?.state, view?.unfinished]).toEqual(["done", false]);
+		view = await siteRename(t.db, "site-a");
+		expect([view?.to, view?.state]).toEqual(["site-b", "done"]);
+	});
+
+	test("rename.history-kept: a Box retired and enrolled again under another slug keeps each Site's own rows and records no rename", async () => {
+		// site-a was removed at the devvm and its Box enrolled as site-b
+		// before the next poll: the same Service tag, no renamed_from.
+		await oldSite("site-a");
+		await t.db.insert(requests).values({
+			kind: "remove",
+			slug: "site-a",
+			requestedBy: "anna",
+			state: "done",
+		});
+		await t.db.insert(requests).values({
+			kind: "enroll",
+			slug: "site-b",
+			requestedBy: "anna",
+			state: "done",
+		});
+		await storeStatus(t.db, [site("site-b")], t1, true);
+		const after = await where();
+		// A removed Site's status and events go, as for any removal; site-b
+		// gets none of them.
+		expect(after.status).toEqual([["site-b", null]]);
+		expect(after.events).toEqual([]);
+		expect(after.reveals).toEqual(["site-a"]);
+		expect(after.photos).toEqual([["site-a", "anna"]]);
+		expect(after.requests).toEqual([
+			["run", "site-a", {}],
+			["remove", "site-a", {}],
+			["enroll", "site-b", {}],
+		]);
+		expect(await siteRename(t.db, "site-a")).toBeNull();
+		expect(await siteRename(t.db, "site-b")).toBeNull();
+		await storeStatus(t.db, [site("site-b")], t1, true);
+		expect((await where()).requests).toEqual(after.requests);
+	});
+
+	test("rename.resume: a stopped rename finished at the devvm no longer offers Finish rename", async () => {
+		await oldSite("site-a");
+		await rename(
+			"site-a",
+			"site-b",
+			"failed",
+			"site-a: failed at step 9 (wait for the address): it answers 530\nrun the same command again to finish\nexit code 1",
+		);
+		await storeStatus(
+			t.db,
+			[{ ...site("site-b"), renamed_from: "site-a" }],
+			t1,
+			true,
+		);
+		expect((await siteRename(t.db, "site-b"))?.unfinished).toBe(true);
+		// Finished with homelab fleet rename: the next poll no longer names site-a.
+		await storeStatus(t.db, [site("site-b")], t1, true);
+		const view = await siteRename(t.db, "site-b");
+		expect([view?.state, view?.unfinished]).toEqual(["done", false]);
+		expect((await where()).status).toEqual([["site-b", "s=1;i=2"]]);
+		// While the rename is still between its steps 2 and 6, nothing moves.
+		await t.db.delete(requests);
+		await t.db.delete(siteStatus);
+		await t.db.delete(boxEvents);
+		await oldSite("site-c");
+		await storeStatus(
+			t.db,
+			[{ ...site("site-c"), renaming_to: "site-d" }],
+			t1,
+			true,
+		);
+		expect((await where()).requests.map((r) => r[1])).toEqual(["site-c"]);
+	});
+
+	test("rename.history-kept: the poll's rename fields are read but not stored in the Site's status", async () => {
+		await storeStatus(
+			t.db,
+			[{ ...site("site-c"), renaming_to: "site-d" }],
+			t1,
+			true,
+		);
+		const [row] = await t.db.select().from(siteStatus);
+		expect(row?.payload).toEqual(site("site-c"));
 	});
 });

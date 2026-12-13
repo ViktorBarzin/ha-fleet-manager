@@ -143,6 +143,11 @@ describe("invocationFor", () => {
 			},
 			["fleet", "exempt", "site-1", "fd00:1::/64", "--remove"],
 		],
+		[
+			"rename.request: rename the Site, old slug then new",
+			{ kind: "rename", slug: "site-a", to: "site-b" },
+			["fleet", "rename", "site-a", "site-b"],
+		],
 	];
 
 	test.each(cases)("%s", (_name, request, args) => {

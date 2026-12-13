@@ -14,6 +14,8 @@ import {
 	type FleetRequest,
 	type PlanInput,
 	type PlanView,
+	parseRequest,
+	type RequestKind,
 	type RequestState,
 	requestColumns,
 	type SiteStatus,
@@ -25,6 +27,11 @@ import {
 	exemptList,
 } from "#/lib/guard";
 import { fleetKeys } from "#/lib/query-keys";
+import {
+	queuedRenameMessage,
+	renamePair,
+	renameSlugRefusal,
+} from "#/lib/rename";
 import { RESET_EVENT_KINDS, type ResetView, resetView } from "#/lib/reset";
 import {
 	boxEvents,
@@ -35,6 +42,11 @@ import {
 } from "./db/schema.server";
 import type { Db } from "./db.server";
 import { realtime } from "./realtime.server";
+import {
+	renameRecords,
+	renameRefusal,
+	renameTargetRefusal,
+} from "./rename.server";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
@@ -64,6 +76,40 @@ export function publish(
 	});
 }
 
+/**
+ * The kinds that apply Site settings (the CLI's applyFleet): refused while
+ * a rename is queued or running (rename.mark-blocks-applies). A rename
+ * that stopped blocks nothing here; the CLI refuses while its mark is set.
+ * A Run only applies config on a Box and is not one of them.
+ */
+const APPLIES_SITE_SETTINGS: ReadonlySet<RequestKind> = new Set([
+	"enroll",
+	"remove",
+	"rotate",
+	"exempt",
+	"default-domain",
+	"site-domain",
+]);
+
+/**
+ * One fleet-wide lock for the changes that must not overlap: domain
+ * changes, renames and the changes a rename blocks. It makes the check and
+ * the insert one step across tabs and admins.
+ */
+async function fleetChangeLock(tx: Tx): Promise<void> {
+	await tx.execute(
+		sql`select pg_advisory_xact_lock(hashtext('domain-change'))`,
+	);
+}
+
+/** Throws, naming the rename, while a rename is queued or running. */
+async function refuseDuringRename(tx: Tx): Promise<void> {
+	const waiting = (await renameRecords(tx)).find(
+		(record) => record.state === "queued" || record.state === "running",
+	);
+	if (waiting) throw new Error(queuedRenameMessage(waiting));
+}
+
 /** Queue one Request; every open page refetches the History. */
 export async function enqueue(
 	db: Db,
@@ -72,6 +118,10 @@ export async function enqueue(
 	source: string | null = null,
 ): Promise<number> {
 	return db.transaction(async (tx) => {
+		if (APPLIES_SITE_SETTINGS.has(request.kind)) {
+			await fleetChangeLock(tx);
+			await refuseDuringRename(tx);
+		}
 		const id = await insertRequest(tx, who, request);
 		await publish(tx, [fleetKeys.requests], source);
 		return id;
@@ -118,6 +168,12 @@ async function inFleet(tx: Tx, slug: string): Promise<boolean> {
 	return row !== undefined;
 }
 
+/** Throws when a rename would take the free slug `slug` (renameTargetRefusal). */
+async function refuseRenameTarget(tx: Tx, slug: string): Promise<void> {
+	const refused = await renameTargetRefusal(tx, slug);
+	if (refused !== null) throw new Error(refused);
+}
+
 /** Name a Site before its Service tag is known. */
 export async function savePlan(
 	db: Db,
@@ -126,8 +182,10 @@ export async function savePlan(
 	source: string | null = null,
 ): Promise<void> {
 	await db.transaction(async (tx) => {
+		await fleetChangeLock(tx);
 		if (await inFleet(tx, input.slug))
 			throw new Error(`${input.slug} is already in the fleet`);
+		await refuseRenameTarget(tx, input.slug);
 		await checkOwnDomain(tx, input.own_domain);
 		const [row] = await tx
 			.insert(plannedSites)
@@ -151,8 +209,11 @@ export async function enqueueEnroll(
 	source: string | null = null,
 ): Promise<number> {
 	return db.transaction(async (tx) => {
+		await fleetChangeLock(tx);
+		await refuseDuringRename(tx);
 		await checkOwnDomain(tx, input.own_domain);
 		if (!(await inFleet(tx, input.slug))) {
+			await refuseRenameTarget(tx, input.slug);
 			const { service_tag, ...rest } = input;
 			const columns = planColumns(rest);
 			await tx
@@ -272,38 +333,55 @@ export async function listDomains(db: Db | Tx): Promise<DomainListView | null> {
 		: null;
 }
 
+/** Throws why a rename cannot be queued: the slug rules, then the fleet's Sites and renames. */
+async function checkRename(
+	tx: Tx,
+	request: Extract<FleetRequest, { kind: "rename" }>,
+): Promise<void> {
+	const refused =
+		renameSlugRefusal(request.slug, request.to) ??
+		(await renameRefusal(tx, { from: request.slug, to: request.to }));
+	if (refused !== null) throw new Error(refused);
+	const parsed = parseRequest("rename", request.slug, { to: request.to });
+	if (!parsed.ok) throw new Error(parsed.reason);
+}
+
 /**
- * One domain change at a time, for the whole fleet: while a default-domain
- * or site-domain is queued or running, another is refused, so a double
- * click queues one. The advisory lock makes the check and the insert one
- * step across tabs and admins.
+ * One domain change or rename at a time, for the whole fleet: while a
+ * default-domain, site-domain or rename is queued or running, another is
+ * refused, so a double click queues one (rename.one-at-a-time).
  */
 async function enqueueDomainChange(
 	db: Db,
 	who: string,
-	request: Extract<FleetRequest, { kind: "default-domain" | "site-domain" }>,
+	request: Extract<
+		FleetRequest,
+		{ kind: "default-domain" | "site-domain" | "rename" }
+	>,
 	source: string | null,
 ): Promise<number> {
 	return db.transaction(async (tx) => {
-		await tx.execute(
-			sql`select pg_advisory_xact_lock(hashtext('domain-change'))`,
-		);
+		await fleetChangeLock(tx);
 		if (request.kind === "site-domain" && !(await inFleet(tx, request.slug)))
 			throw new Error(`${request.slug} is not in the fleet`);
-		await checkOwnDomain(
-			tx,
-			request.kind === "default-domain" ? request.choice : request.own_domain,
-		);
+		if (request.kind === "rename") await checkRename(tx, request);
+		else
+			await checkOwnDomain(
+				tx,
+				request.kind === "default-domain" ? request.choice : request.own_domain,
+			);
 		const [waiting] = await tx
-			.select({ id: requests.id })
+			.select()
 			.from(requests)
 			.where(
 				and(
-					inArray(requests.kind, ["default-domain", "site-domain"]),
+					inArray(requests.kind, ["default-domain", "site-domain", "rename"]),
 					inArray(requests.state, ["queued", "running"]),
 				),
 			)
 			.limit(1);
+		const waitingRename = waiting ? renamePair(waiting) : null;
+		if (waitingRename) throw new Error(queuedRenameMessage(waitingRename));
 		if (waiting)
 			throw new Error(
 				"A domain change is already queued. Follow it in History.",
@@ -482,6 +560,21 @@ export async function enqueueSiteDomain(
 		{ kind: "site-domain", slug, own_domain: own },
 		source,
 	);
+}
+
+/**
+ * Rename a Site (rename.request). Finishing a rename that stopped queues
+ * the same pair again, whichever slug the fleet holds by then
+ * (rename.resume).
+ */
+export async function enqueueRename(
+	db: Db,
+	who: string,
+	slug: string,
+	to: string,
+	source: string | null = null,
+): Promise<number> {
+	return enqueueDomainChange(db, who, { kind: "rename", slug, to }, source);
 }
 
 export interface RequestView {

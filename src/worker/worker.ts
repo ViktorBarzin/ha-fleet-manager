@@ -27,6 +27,7 @@ import { hostname, SITE_PLACEHOLDER } from "#/lib/domains";
 import { type FleetRequest, parseRequest } from "#/lib/fleet";
 import type { RequestRow } from "#/server/db/schema.server";
 import type { Db } from "#/server/db.server";
+import { renameRefusal } from "#/server/rename.server";
 import { domainListInvocation, invocationFor, statusInvocation } from "./argv";
 import { type CliResult, runCli } from "./cli";
 import { claimNext, failOrphans, finishRequest } from "./queue";
@@ -78,6 +79,7 @@ const POLL_AFTER = new Set([
 	"remove",
 	"default-domain",
 	"site-domain",
+	"rename",
 	"reset",
 ]);
 /** These change the fleet default or a Box's domain, so the domain list is read again. */
@@ -259,12 +261,22 @@ export function createWorker(config: WorkerConfig) {
 		const row = await claimNext(config.db);
 		if (!row) return false;
 		const parsed = parseRequest(row.kind, row.slug, row.args);
-		if (!parsed.ok) {
+		// A rename is checked against the fleet again: the CLI cannot see
+		// planned Sites (rename.slug-free).
+		const reason = !parsed.ok
+			? parsed.reason
+			: parsed.request.kind === "rename"
+				? await renameRefusal(config.db, {
+						from: parsed.request.slug,
+						to: parsed.request.to,
+					})
+				: null;
+		if (!parsed.ok || reason !== null) {
 			await finishRequest(config.db, row.id, {
 				ok: false,
-				output: `refused: ${parsed.reason}`,
+				output: `refused: ${reason}`,
 			});
-			log.warning("request refused", { id: row.id, reason: parsed.reason });
+			log.warning("request refused", { id: row.id, reason });
 			return true;
 		}
 		if (!(await execute(row, parsed.request))) return true;

@@ -5,6 +5,7 @@ import { ErrorNote, RequestStateBadge, When } from "#/components/fleet";
 import { hostname, SITE_PLACEHOLDER } from "#/lib/domains";
 import { kindLabel } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
+import { renamePair } from "#/lib/rename";
 import { getHistory } from "#/server/fleet.functions";
 import type { RequestView } from "#/server/fleet.server";
 
@@ -25,6 +26,29 @@ function destination(r: RequestView): string | null {
 	const { domain, host_prefix = "" } = r.args;
 	if (domain === undefined) return "to the fleet default";
 	return `to ${hostname({ domain, host_prefix }, r.slug ?? SITE_PLACEHOLDER)}`;
+}
+
+function SiteLink({ slug }: { slug: string }) {
+	return (
+		<Link
+			to="/sites/$slug"
+			params={{ slug }}
+			className="underline-offset-4 hover:underline"
+		>
+			{slug}
+		</Link>
+	);
+}
+
+/** Both slugs of a rename, each a link: the old slug's page points to the new one. */
+function RenameSlugs({ request }: { request: RequestView }) {
+	const pair = renamePair(request);
+	if (pair === null) return null;
+	return (
+		<span data-testid="rename-slugs">
+			<SiteLink slug={pair.from} /> to <SiteLink slug={pair.to} />
+		</span>
+	);
 }
 
 function HistoryPage() {
@@ -59,14 +83,10 @@ function HistoryPage() {
 									<When iso={r.createdAt} />
 								</span>
 								<span className="font-medium">{kindLabel(r.kind)}</span>
-								{r.slug ? (
-									<Link
-										to="/sites/$slug"
-										params={{ slug: r.slug }}
-										className="underline-offset-4 hover:underline"
-									>
-										{r.slug}
-									</Link>
+								{renamePair(r) ? (
+									<RenameSlugs request={r} />
+								) : r.slug ? (
+									<SiteLink slug={r.slug} />
 								) : (
 									<span>{target(r)}</span>
 								)}

@@ -38,6 +38,6 @@ Each test names the requirement ID it covers.
 ## Resume
 
 1. Rename `sim2` back to `sim1`. When the Request output shows step 5, kill the `homelab fleet rename` process in the worker container (`kubectl -n ha-fleet-ops exec deploy/ha-fleet-worker -c worker -- kill <pid>`). Deleting the pod does not stop it: the worker waits up to 1860 s for the Request in hand.
-2. Check the Request is `failed` and names the step, and that `homelab tf plan ha-fleet` and an "Apply config now" on another Site are refused with the rename message (`rename.blocks-applies`).
+2. Check the Request is `failed` and names the step, and that `homelab tf plan ha-fleet` and an "Apply config now" on another Site are refused with the rename message (`rename.mark-blocks-applies`).
 3. On the Box, check `fleet-pull` fetches and the Box answers `fleet-ops status` under `homelab fleet status`.
 4. Press "Finish rename" on the Site page; expect the rename to finish.

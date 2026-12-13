@@ -5,7 +5,17 @@
  * other shape is dropped, so text a Box made up never reaches a page or
  * Slack.
  */
-import { and, asc, inArray, isNotNull, lt, notInArray, or } from "drizzle-orm";
+import {
+	and,
+	asc,
+	eq,
+	inArray,
+	isNotNull,
+	lt,
+	notInArray,
+	or,
+	sql,
+} from "drizzle-orm";
 
 import {
 	type CloudflareDomain,
@@ -19,12 +29,25 @@ import {
 } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import {
+	earlierAttempts,
+	openAttempts,
+	type RenamePair,
+	type RenameRecord,
+	renameChangedSomething,
+	unfinishedRenames,
+} from "#/lib/rename";
+import {
+	backupStatus,
 	boxEvents,
 	domainList,
 	plannedSites,
+	requests,
+	reveals,
+	sitePhotos,
 	siteStatus,
 } from "#/server/db/schema.server";
 import type { Db } from "#/server/db.server";
+import { renameRecords } from "#/server/rename.server";
 import { invalidate } from "./notify";
 import { offlineStep, statusChanges } from "./slack";
 
@@ -107,6 +130,270 @@ export function parseDomainListOutput(stdout: string): DomainListParse {
 	};
 }
 
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/**
+ * True when the new slug of `renames[index]`, or the slug a later rename
+ * gave it, is in the poll: a Site renamed twice between two polls moves
+ * from its first slug to its last.
+ */
+function reachesPolled(
+	renames: readonly RenameRecord[],
+	index: number,
+	polled: ReadonlySet<string>,
+): boolean {
+	let slug = renames[index]?.to ?? "";
+	for (let i = index + 1; !polled.has(slug) && i < renames.length; i++)
+		if (renames[i]?.from === slug) slug = renames[i]?.to ?? slug;
+	return polled.has(slug);
+}
+
+/**
+ * Every row of the Site under `from` moves to `to` (rename.history). Where
+ * a key would collide the old slug's row wins: its status row keeps the
+ * history cursor, and its plan and photo replace any the new slug has, such
+ * as the photo a removed Site of that slug left. A box event the new slug
+ * already has is kept once. A rename Request that moves gets `args.from`,
+ * so the old slug's page still finds it; a queued or running rename keeps
+ * its slug, since its pair is what it runs. True when a row moved.
+ */
+async function moveSite(tx: Tx, from: string, to: string): Promise<boolean> {
+	let moved = false;
+	const [status] = await tx
+		.select({ slug: siteStatus.slug })
+		.from(siteStatus)
+		.where(eq(siteStatus.slug, from));
+	if (status) {
+		await tx.delete(siteStatus).where(eq(siteStatus.slug, to));
+		await tx
+			.update(siteStatus)
+			.set({ slug: to })
+			.where(eq(siteStatus.slug, from));
+		moved = true;
+	}
+	// box_events_once is unique on (slug, at, kind, message).
+	await tx.execute(
+		sql`delete from ${boxEvents} as n using ${boxEvents} as o
+			where n.slug = ${to} and o.slug = ${from}
+			and n.at = o.at and n.kind = o.kind and n.message = o.message`,
+	);
+	const events = await tx
+		.update(boxEvents)
+		.set({ slug: to })
+		.where(eq(boxEvents.slug, from))
+		.returning({ id: boxEvents.id });
+	const moves = await tx
+		.update(requests)
+		.set({
+			slug: to,
+			args: sql`case when ${requests.kind} = 'rename' and ${requests.args}->>'from' is null
+				then ${requests.args} || jsonb_build_object('from', ${from}::text)
+				else ${requests.args} end`,
+		})
+		.where(
+			and(
+				eq(requests.slug, from),
+				sql`not (${requests.kind} = 'rename' and ${requests.state} in ('queued', 'running'))`,
+			),
+		)
+		.returning({ id: requests.id });
+	const shown = await tx
+		.update(reveals)
+		.set({ slug: to })
+		.where(eq(reveals.slug, from))
+		.returning({ id: reveals.id });
+	moved ||= events.length > 0 || moves.length > 0 || shown.length > 0;
+	// The next store read rewrites backup_status by today's slug; until then
+	// the Site's backup row follows it here.
+	for (const table of [plannedSites, sitePhotos, backupStatus]) {
+		const [own] = await tx
+			.select({ slug: table.slug })
+			.from(table)
+			.where(eq(table.slug, from));
+		if (!own) continue;
+		await tx.delete(table).where(eq(table.slug, to));
+		await tx.update(table).set({ slug: to }).where(eq(table.slug, from));
+		moved = true;
+	}
+	return moved;
+}
+
+/**
+ * A Finish rename of a pair whose rows already moved moves only its own
+ * Request to the new slug, so a Site planned under the freed old slug since
+ * keeps its rows. True when it moved.
+ */
+async function moveRequestOnly(tx: Tx, rename: RenameRecord): Promise<boolean> {
+	const moved = await tx
+		.update(requests)
+		.set({
+			slug: rename.to,
+			args: sql`${requests.args} || jsonb_build_object('from', ${rename.from}::text)`,
+		})
+		.where(
+			and(eq(requests.id, rename.id), sql`${requests.args}->>'from' is null`),
+		)
+		.returning({ id: requests.id });
+	return moved.length > 0;
+}
+
+/**
+ * True when a rename may have moved the Site in the fleet and its rows here
+ * have not moved yet: done, or failed after changing something, and no
+ * `args.from`. A rename that changed nothing never moved the Site, and once
+ * its rows moved a rename moves nothing again, so a later Site under its old
+ * or new slug keeps its own rows.
+ */
+function toMove(rename: RenameRecord): boolean {
+	if (rename.moved) return false;
+	return rename.state === "done" || renameChangedSomething(rename);
+}
+
+/** The Service tag stored for each Site, by slug: the Box the poll before saw under it. */
+async function storedSerials(tx: Tx): Promise<Map<string, string>> {
+	const rows = await tx
+		.select({ slug: siteStatus.slug, payload: siteStatus.payload })
+		.from(siteStatus);
+	return new Map(rows.map((row) => [row.slug, row.payload.serial]));
+}
+
+/**
+ * True when the poll shows the Site `from` under `to` now: `to` names
+ * `from` as `renamed_from`, or `to` is new here, `from` is gone, and `to`
+ * has the Box the poll before had under `from`. A failed rename proves
+ * nothing by itself, since it may have stopped before the site list moved;
+ * its rows move only on this, so a later Site that takes its new slug keeps
+ * its own rows.
+ */
+function fleetShowsMove(
+	polled: ReadonlyMap<string, PolledSite>,
+	serials: ReadonlyMap<string, string>,
+	{ from, to }: RenamePair,
+): boolean {
+	const site = polled.get(to);
+	if (site === undefined || polled.has(from)) return false;
+	if (site.renamed_from !== undefined) return site.renamed_from === from;
+	return !serials.has(to) && serials.get(from) === site.serial;
+}
+
+/** Who a rename the fleet manager did not queue is recorded as requested by. */
+export const FLEET_RENAME_BY = "homelab fleet";
+
+/**
+ * Record a rename the poll shows and no Request here ends: one run with
+ * `homelab fleet rename` outside the fleet manager, or finished that way
+ * after a Request stopped. Done when the new slug no longer records the
+ * old, else failed, so the Site page offers "Finish rename". It is stored
+ * as moved, so the old slug's page links to the new one (rename.old-page).
+ */
+async function recordFleetRename(
+	tx: Tx,
+	pair: RenamePair,
+	finished: boolean,
+	now: Date,
+): Promise<void> {
+	await tx.insert(requests).values({
+		kind: "rename",
+		slug: pair.to,
+		args: { to: pair.to, from: pair.from },
+		requestedBy: FLEET_RENAME_BY,
+		state: finished ? "done" : "failed",
+		output: finished
+			? `${pair.from}: renamed to ${pair.to}; the fleet status shows the rename finished`
+			: `${pair.from}: renamed to ${pair.to} with homelab fleet rename and not finished: the site list still records ${pair.to} as renamed from ${pair.from}. Finish rename runs it again.`,
+		createdAt: now,
+		startedAt: now,
+		finishedAt: now,
+	});
+}
+
+/**
+ * Before a poll is stored, oldest rename first: move the rows of each
+ * rename that toMove picks, whose old slug the poll lacks and whose new
+ * slug it has. A done rename moved the Site; a failed one moves rows only
+ * when the poll confirms the pair (fleetShowsMove). A Finish rename of a
+ * pair an earlier attempt already moved moves only its own Request
+ * (moveRequestOnly). Then the renames the poll shows that no Request here
+ * covers, such as one run at the devvm and stopped or polled before its
+ * last step: the new slug's renamed_from names them, their rows move the
+ * same way, and a Request records each (recordFleetRename), done once the
+ * new slug no longer records the old. Running it again changes nothing. Returns the
+ * slugs these renames name, which the poll must not prune
+ * (rename.history-kept), and whether a row moved or was added.
+ */
+async function moveRenamedSites(
+	tx: Tx,
+	polled: ReadonlyMap<string, PolledSite>,
+	now: Date,
+): Promise<{ named: Set<string>; moved: boolean }> {
+	const records = await renameRecords(tx);
+	const serials = await storedSerials(tx);
+	const movedNow = new Set<number>();
+	const resumesMoved = (rename: RenameRecord) =>
+		earlierAttempts(records, rename).some(
+			(earlier) =>
+				(earlier.moved || movedNow.has(earlier.id)) &&
+				renameChangedSomething(earlier),
+		);
+	const renames = records.filter(toMove);
+	const slugs = new Set(polled.keys());
+	const named = new Set<string>();
+	let moved = false;
+	for (const rename of records) {
+		if (rename.moved || rename.state === "queued" || rename.state === "running")
+			continue;
+		if (resumesMoved(rename)) {
+			movedNow.add(rename.id);
+			if (await moveRequestOnly(tx, rename)) moved = true;
+			continue;
+		}
+		const index = renames.indexOf(rename);
+		if (
+			index < 0 ||
+			slugs.has(rename.from) ||
+			!reachesPolled(renames, index, slugs) ||
+			(rename.state !== "done" && !fleetShowsMove(polled, serials, rename))
+		)
+			continue;
+		named.add(rename.from).add(rename.to);
+		movedNow.add(rename.id);
+		if (await moveSite(tx, rename.from, rename.to)) moved = true;
+	}
+
+	const after = await renameRecords(tx);
+	const stored = await storedSerials(tx);
+	const unfinished = unfinishedRenames(after);
+	for (const site of polled.values()) {
+		const finished =
+			site.renamed_from === undefined && site.renaming_to === undefined;
+		// Only renamed_from proves a rename no Request records: a Box retired
+		// and enrolled again under another slug has the same Service tag.
+		const froms = new Set<string>();
+		if (site.renamed_from !== undefined) froms.add(site.renamed_from);
+		// A rename whose rows moved and that stopped later is finished once
+		// the new slug no longer records the old: its last step drops it.
+		if (finished)
+			for (const rename of unfinished)
+				if (rename.to === site.slug && rename.moved) froms.add(rename.from);
+		for (const from of froms) {
+			if (slugs.has(from)) continue;
+			const pair = { from, to: site.slug };
+			if (stored.has(from)) {
+				named.add(from).add(site.slug);
+				if (await moveSite(tx, from, site.slug)) moved = true;
+			}
+			const { attempts, ended } = openAttempts(after, pair);
+			if (attempts.some((a) => a.state === "queued" || a.state === "running"))
+				continue;
+			const record = finished ? !ended : !attempts.some(renameChangedSomething);
+			if (!record) continue;
+			await recordFleetRename(tx, pair, finished, now);
+			moved = true;
+		}
+	}
+	return { named, moved };
+}
+
 export interface SiteChange {
 	slug: string;
 	changes: string[];
@@ -125,7 +412,8 @@ export async function historyCursors(db: Db): Promise<[string, string][]> {
 }
 
 /**
- * Store one poll. Returns the Sites whose result, Release or HA version
+ * Store one poll, after moving the rows of a renamed Site to its new slug
+ * (moveRenamedSites). Returns the Sites whose result, Release or HA version
  * changed, or whose offline alert fired (slack.ts offlineStep). A Site
  * polled with no Run keeps the Run and the blocked devices stored before,
  * since only a Box that answered says them; a Site polled at all loses its
@@ -142,6 +430,11 @@ export async function storeStatus(
 ): Promise<SiteChange[]> {
 	return db.transaction(async (tx) => {
 		const slugs = sites.map((s) => s.slug);
+		const renamed = await moveRenamedSites(
+			tx,
+			new Map(sites.map((s) => [s.slug, s])),
+			now,
+		);
 		const previous = new Map(
 			slugs.length === 0
 				? []
@@ -159,6 +452,8 @@ export async function storeStatus(
 				events = [],
 				history_cursor,
 				history_gap = false,
+				renaming_to: _renamingTo,
+				renamed_from: _renamedFrom,
 				...status
 			} = polled;
 			const site = carryForward(status, before?.payload);
@@ -229,15 +524,19 @@ export async function storeStatus(
 		if (slugs.length > 0)
 			await tx.delete(plannedSites).where(inArray(plannedSites.slug, slugs));
 		if (complete) {
-			if (slugs.length === 0) {
+			const keep = [...slugs, ...renamed.named];
+			if (keep.length === 0) {
 				await tx.delete(siteStatus);
 				await tx.delete(boxEvents);
 			} else {
-				await tx.delete(siteStatus).where(notInArray(siteStatus.slug, slugs));
-				await tx.delete(boxEvents).where(notInArray(boxEvents.slug, slugs));
+				await tx.delete(siteStatus).where(notInArray(siteStatus.slug, keep));
+				await tx.delete(boxEvents).where(notInArray(boxEvents.slug, keep));
 			}
 		}
-		await invalidate(tx, [fleetKeys.sites]);
+		await invalidate(
+			tx,
+			renamed.moved ? [fleetKeys.sites, fleetKeys.requests] : [fleetKeys.sites],
+		);
 		return changed;
 	});
 }

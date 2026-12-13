@@ -26,7 +26,7 @@ read `_recovery`, Vault's 403 shows as a message on the Site page. The worker ho
 | page | what |
 |---|---|
 | Fleet `/` | every Site from `site_status` and `planned_sites`, with the thumbnail of its photo first (a blank of the same size when it has none), its Stage (`src/lib/stages.ts`) and counts per Stage state, Service tag, Domain (and "own domain" when it does not follow the default), VPN online and last seen, last apply, Release, HA version, and the warnings "Secure Boot is off" and "Disk not encrypted"; Apply config now, Apply config to all. A click anywhere in a row opens the Site |
-| Site `/sites/<slug>` | Progress: the six steps with their times; status, Apply config now, Rotate tunnel; Photo: the Site's photo, Add photo or Replace photo (a file, or the camera on a phone) and Delete photo (below); Domain: the hostname, whether the Box follows the fleet default, and a picker that moves this Box only (below); warnings "Secure Boot is off" and "Disk not encrypted" when the last Run says so; for a Locked Box, the parts of the Boot chain that changed (PCRs from the newest `locked` event) and what to do; Blocked devices: each device the Box's guard blocks now (IP, MAC, why in plain words, until when) with an Exempt button, and the exempt addresses with Remove (below); History: the Box's events, newest first, each with its time, a note when the Box logged it before its clock was set, and a line where the Box's journal lost events; Reset (below); Show logins (with the Site's backup store URL, store login and backup key), Show Recovery key (the key of the Site's current Service tag), enrollment events from the boot server, its Requests, Remove (type the slug; power the Box off first). A Planned Site shows its domain, a Profile dropdown (its plan's profile preselected) and a Service tag box that enroll it, Delete this plan, and the Photo card |
+| Site `/sites/<slug>` | Progress: the six steps with their times; status, Apply config now, Rotate tunnel; Photo: the Site's photo, Add photo or Replace photo (a file, or the camera on a phone) and Delete photo (below); Domain: the hostname, whether the Box follows the fleet default, and a picker that moves this Box only (below); warnings "Secure Boot is off" and "Disk not encrypted" when the last Run says so; for a Locked Box, the parts of the Boot chain that changed (PCRs from the newest `locked` event) and what to do; Blocked devices: each device the Box's guard blocks now (IP, MAC, why in plain words, until when) with an Exempt button, and the exempt addresses with Remove (below); History: the Box's events, newest first, each with its time, a note when the Box logged it before its clock was set, and a line where the Box's journal lost events; Reset (below); Show logins (with the Site's backup store URL, store login and backup key), Show Recovery key (the key of the Site's current Service tag), enrollment events from the boot server, its Requests, Rename (below), Remove (type the slug; power the Box off first). A Planned Site shows its domain, a Profile dropdown (its plan's profile preselected) and a Service tag box that enroll it, Delete this plan, and the Photo card |
 | Enroll `/enroll` | slug, Service tag, Profile, Location, time zone, checked with the CLI's patterns (`src/lib/fleet.ts`); Profile is a dropdown of the fleet repo's profiles (below), preselected on `wyse-5070` when listed; and the Domain picker, which starts on "Fleet default"; an empty Service tag saves a Planned Site, which keeps the domain for its Enroll |
 | How it works `/how` | the six steps, who does each and how long it took on the test Box, a diagram of the parts, and what a client does so the Boxes can use their domain |
 | Connections `/connections` | the fleet default domain: where Boxes that follow the default are reached (`<host prefix><site>.<domain>`); a dropdown of the domains the fleet's Cloudflare key sees (not yet active ones listed but disabled), an optional host prefix, a preview, and Set fleet default (below) |
@@ -188,6 +188,7 @@ through a shell.
 | default-domain | `homelab fleet domain default <domain> --host-prefix=P` (P may be empty) |
 | site-domain | `homelab fleet domain set <slug> <domain> --host-prefix=P`, or `homelab fleet domain set <slug> --default` |
 | exempt | `homelab fleet exempt <slug> <address>`, or with `--remove`; args `{address, action}`, action `add` or `remove` |
+| rename | `homelab fleet rename <slug> <to>`; args `{to}`, and `from` once the worker moved the Site's rows |
 | reset | `homelab fleet reset <slug>`; args `{}`. It waits in the queue while the Box is offline |
 
 The enroll command gets `--domain=D --host-prefix=P` only when the Box has
@@ -195,7 +196,7 @@ its own domain. A row of a kind this release no longer runs (`move`,
 `use-domain`, the old connection kinds) is refused with `unknown kind`, and
 the History shows it under its stored kind. No Request carries a secret.
 
-After run, rotate, enroll, remove, default-domain, site-domain and reset the
+After run, rotate, enroll, remove, default-domain, site-domain, rename and reset the
 worker polls status at once. Slack hears of a status poll's changes: a new last
 Run result, Release or HA version at once; a Box offline only after the
 polls have seen it offline for 1 hour (one message, "offline for 1 h 2
@@ -205,6 +206,68 @@ every status poll it refreshes the cached `domain list --json` (one row in
 `domain_list`), so a change made with the CLI or in Cloudflare shows within
 one poll. A failed or garbled read keeps the list stored before; before the
 first read there is no row, and the pages say the list is not loaded yet.
+
+## Renaming a Site
+
+The Site page's Rename card takes the new slug and the current slug typed
+again, and queues a `rename` Request through the same fleet-wide lock as a
+domain change: one domain change or rename at a time. The page and the
+worker each refuse a new slug that breaks the slug rules, equals the
+current slug, or is a Site in `site_status` or a planned Site. Planning
+or enrolling a free slug is refused while it is the new slug of a queued
+or running rename, or of one that stopped while its Site is still under
+the old slug. The CLI does the rename (infra `docs/architecture/ha-fleet.md`, "Renaming a
+Site").
+
+While a rename is queued or running, the web app refuses enroll, remove,
+rotate, exempt, site-domain and default-domain with a message that names
+the rename; apply config still runs. A rename that stopped blocks nothing
+here: the CLI and the stack refuse other applies while its `renaming_to`
+mark is set, and that refusal reaches the admin as the Request's output.
+
+A rename that failed after changing something shows "Finish rename to
+<new>" on its old slug's page, and on the new slug's page once its rows
+moved there; it queues the same pair, which the
+checks accept whichever slug the fleet holds by then. A failure counts as
+changing nothing when the worker refused it or never ran it (`refused:`
+or `not run:`), the CLI stopped at step 1, the Box check, or the CLI
+refused it before step 1 (exit code 1 with no `failed at step` line, such
+as `cannot rename ...; nothing changed`). A Finish that changed nothing
+keeps "Finish rename", with its own reason. A Finish the CLI
+refuses because the new slug no longer records the old one (the rename
+was finished elsewhere) shows the rename as done. A first rename that
+changed nothing shows its reason on its old slug's page, above a Rename
+card that stays.
+
+`homelab fleet status --json` gives a Site's `renaming_to` (old slug,
+steps 2 to 6) and `renamed_from` (new slug, steps 6 to 11). Each status
+poll, before it stores the poll, moves the rows of a renamed Site whose
+old slug the poll lacks and whose new slug it has: `site_status`,
+`box_events`, `requests`, `reveals`, `planned_sites` and `site_photos`. A
+done rename moves them. A failed one that changed something moves them
+only when the poll confirms the pair: the new slug's `renamed_from` is the
+old slug, or the new slug is new here and has the Service tag the old one
+had. So another Box that later takes the new slug keeps its own rows. A
+rename that no Request here records, such as one run at the devvm with
+`homelab fleet rename`, moves only when a poll sees the new slug's
+`renamed_from` name the old slug, since the Service tag alone also matches
+a Box retired and enrolled again under another slug. The worker then adds
+a rename Request for it, requested by `homelab fleet`: failed while the
+new slug still has `renamed_from`, so the page offers "Finish rename",
+and done once it no longer has. A devvm rename that finishes between two
+polls is not seen as a rename: its old slug's rows stay as a removed
+Site's do. Queue renames from the fleet manager to keep the history. The same done Request ends a stopped
+rename that was finished at the devvm. A moved rename
+Request gets `args.from` and is not moved again; a Finish of a pair whose
+rows already moved moves only its own Request. So a later Site under
+either slug keeps its own rows; a queued or running rename keeps its slug.
+Where a key collides, the old slug's row wins: its status row keeps the
+history cursor, and its plan and photo replace any under the new slug,
+such as the photo a removed Site of that slug left. A poll never prunes
+the slugs these renames name. When a rename
+the page followed is done and its rows moved, the page opens the new
+slug's page by itself; the old slug's page says "This Site was renamed to
+<new>" until a new Site or plan takes the old slug.
 
 ## Picking the domain
 

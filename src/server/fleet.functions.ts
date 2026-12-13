@@ -34,6 +34,7 @@ import {
 	enqueue,
 	enqueueDefaultDomain,
 	enqueueEnroll,
+	enqueueRename,
 	enqueueReset,
 	enqueueSiteDomain,
 	getPlan,
@@ -57,6 +58,7 @@ import {
 	profileSource,
 } from "./profiles.server";
 import { revealRecovery } from "./recovery.server";
+import { siteRename } from "./rename.server";
 import { createVaultReader, type VaultReader } from "./vault.server";
 
 const slug = z.string().regex(SLUG_RE);
@@ -272,6 +274,34 @@ export const runNow = createServerFn({ method: "POST" })
 export const rotateTunnel = createServerFn({ method: "POST" })
 	.validator(z.object({ slug }))
 	.handler(({ data }) => queue({ kind: "rotate", slug: data.slug }));
+
+/**
+ * The newest rename Request that names the Site as its old or new slug, or
+ * null: the Site page follows it, offers Finish rename when it failed, and
+ * on the old slug says where the Site went.
+ */
+export const getSiteRename = createServerFn({ method: "GET" })
+	.validator(z.object({ slug }))
+	.handler(async ({ data }) => {
+		await fleetAdmin();
+		return siteRename(pool.getDb(), data.slug);
+	});
+
+/**
+ * Rename a Site: needs the current slug typed again. "Finish rename" sends
+ * the pair of the rename that stopped. The server names the slug rule or
+ * the Site that holds the slug when it refuses.
+ */
+export const renameSite = createServerFn({ method: "POST" })
+	.validator(z.object({ slug, to: z.string().max(64), confirm: z.string() }))
+	.handler(async ({ data }) => {
+		const { who, source } = await caller();
+		if (data.confirm !== data.slug)
+			throw new Error(`Type ${data.slug} to confirm.`);
+		return {
+			id: await enqueueRename(pool.getDb(), who, data.slug, data.to, source),
+		};
+	});
 
 /** Remove needs the slug typed again, and the Box powered off first. */
 export const removeSite = createServerFn({ method: "POST" })

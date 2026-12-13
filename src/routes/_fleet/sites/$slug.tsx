@@ -18,6 +18,11 @@ import {
 import { ProfileField } from "#/components/profile-field";
 import { ResetSection } from "#/components/reset";
 import { SitePhotoCard } from "#/components/site-photo";
+import {
+	RenameCard,
+	RenameNotice,
+	useSiteRename,
+} from "#/components/site-rename";
 import { InstallBar, Timeline } from "#/components/stages";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
@@ -39,6 +44,7 @@ import {
 	installProgress,
 } from "#/lib/progress";
 import { fleetKeys } from "#/lib/query-keys";
+import { renamePair } from "#/lib/rename";
 import {
 	lockedReport,
 	PCR_MEANINGS,
@@ -86,6 +92,7 @@ function SitePage() {
 			return data?.ok && installInProgress(data.events) ? 10_000 : 30_000;
 		},
 	});
+	const { rename, follow } = useSiteRename(slug);
 	const [queued, setQueued] = useState<string | null>(null);
 	const action = useMutation({
 		mutationFn: async (what: "run" | "rotate") => {
@@ -128,16 +135,33 @@ function SitePage() {
 			</h2>
 		</div>
 	);
+	const renameNotice = (
+		<RenameNotice
+			slug={slug}
+			rename={rename}
+			follow={follow}
+			hasStatus={status !== undefined}
+		/>
+	);
+	// The old slug of a renamed Site needs no "No Site" text: the notice says
+	// where it went. A rename that changed nothing went nowhere.
+	const renamedAway =
+		rename?.from === slug &&
+		rename.state !== "queued" &&
+		(rename.state !== "failed" || rename.unfinished);
 
 	if (!status && !plan)
 		return (
 			<main className="flex flex-col gap-4">
 				{header}
-				<p className="text-sm text-muted-foreground" data-testid="no-site">
-					No Site {slug} in the fleet. A Site shows here once it is planned or
-					enrolled; a Box enrolled from the command line shows after the next
-					status poll, within 10 minutes.
-				</p>
+				{renameNotice}
+				{renamedAway || rename?.to === slug ? null : (
+					<p className="text-sm text-muted-foreground" data-testid="no-site">
+						No Site {slug} in the fleet. A Site shows here once it is planned or
+						enrolled; a Box enrolled from the command line shows after the next
+						status poll, within 10 minutes.
+					</p>
+				)}
 				<RequestList history={history} />
 			</main>
 		);
@@ -146,6 +170,7 @@ function SitePage() {
 		return (
 			<main className="flex flex-col gap-4">
 				{header}
+				{renameNotice}
 				<Progress stage={stage} progress={progress} />
 				{locked}
 				{stage.locked ? <RecoveryKey slug={slug} /> : null}
@@ -158,6 +183,8 @@ function SitePage() {
 	return (
 		<main className="flex flex-col gap-4">
 			{header}
+
+			{renameNotice}
 
 			<Progress stage={stage} progress={progress} />
 
@@ -262,6 +289,8 @@ function SitePage() {
 			</Section>
 
 			<RequestList history={history} />
+
+			<RenameCard slug={slug} rename={rename} follow={follow} />
 
 			<RemoveSite slug={slug} />
 		</main>
@@ -641,6 +670,17 @@ function RemoveSite({ slug }: { slug: string }) {
 
 type History = Awaited<ReturnType<typeof getSitePage>>["history"];
 
+/** Both slugs of a rename Request: the Site's history keeps them (rename.recorded). */
+function RenameSlugs({ request }: { request: History[number] }) {
+	const pair = renamePair(request);
+	if (pair === null) return null;
+	return (
+		<span data-testid="rename-slugs">
+			{pair.from} to {pair.to}
+		</span>
+	);
+}
+
 function RequestList({ history }: { history: History }) {
 	return (
 		<Section title="Requests">
@@ -654,6 +694,7 @@ function RequestList({ history }: { history: History }) {
 								<When iso={r.createdAt} />
 							</span>
 							<span className="font-medium">{kindLabel(r.kind)}</span>
+							<RenameSlugs request={r} />
 							<RequestStateBadge state={r.state} />
 							<span className="text-muted-foreground">{r.requestedBy}</span>
 						</li>

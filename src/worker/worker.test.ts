@@ -20,6 +20,7 @@ import {
 	backupStatus,
 	boxEvents,
 	domainList,
+	plannedSites,
 	requests,
 	siteStatus,
 } from "#/server/db/schema.server";
@@ -159,6 +160,7 @@ beforeEach(async () => {
 	await t.db.delete(domainList);
 	await t.db.delete(siteStatus);
 	await t.db.delete(boxEvents);
+	await t.db.delete(plannedSites);
 });
 
 describe.skipIf(!adminUrl)("the worker", () => {
@@ -420,6 +422,50 @@ describe.skipIf(!adminUrl)("the worker", () => {
 			"fleet add site-2 ABC1234 --profile=wyse-5070 --timezone=Europe/Sofia --no-vaultwarden --domain=example.org --host-prefix=ha-",
 			"fleet status --json",
 		]);
+	});
+
+	test("rename.request: a rename runs fleet rename with the old and new slug, then polls and moves the Site's rows", async () => {
+		const w = worker();
+		await w.init();
+		const id = await queue("rename", "site-1", { to: "site-2" });
+		setStatus([site({ slug: "site-2", hostname: "fleet-site-2.example.com" })]);
+		expect(await w.processNext()).toBe(true);
+		expect(calls().slice(2)).toEqual([
+			"fleet rename site-1 site-2",
+			"fleet status --json",
+		]);
+		const row = await request(id);
+		expect([row.state, row.slug, row.args]).toEqual([
+			"done",
+			"site-2",
+			{ to: "site-2", from: "site-1" },
+		]);
+		expect((await t.db.select().from(siteStatus)).map((r) => r.slug)).toEqual([
+			"site-2",
+		]);
+	});
+
+	test("rename.slug-free, rename.slug-rules: the worker refuses a rename to a planned Site's slug or a bad slug and runs nothing", async () => {
+		const w = worker();
+		await w.init();
+		await t.db.insert(plannedSites).values({
+			slug: "site-2",
+			profile: "wyse-5070",
+			timezone: "Europe/Sofia",
+			createdBy: "admin",
+		});
+		const planned = await queue("rename", "site-1", { to: "site-2" });
+		const bad = await queue("rename", "site-1", { to: "Bad_Name" });
+		await w.processNext();
+		await w.processNext();
+		expect((await request(planned)).output).toBe(
+			"refused: The slug site-2 is in use by a planned Site.",
+		);
+		expect((await request(bad)).output).toContain(
+			"refused: bad arguments for rename",
+		);
+		expect((await request(bad)).state).toBe("failed");
+		expect(calls().slice(2)).toEqual([]);
 	});
 
 	test("reset.fleet-manager: a Reset runs fleet reset with no stdin, then polls status so its first steps show", async () => {

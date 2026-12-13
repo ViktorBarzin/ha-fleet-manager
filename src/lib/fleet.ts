@@ -9,6 +9,9 @@ import { z } from "zod";
 import { type ExemptAction, exemptAddress, GUARD_TIERS } from "./guard";
 
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,30}$/;
+/** SLUG_RE in words, the same for a new Site and a rename. */
+export const SLUG_RULE =
+	"2 to 31 characters: a-z, 0-9 and -, starting with a letter or digit";
 export const SERVICE_TAG_RE = /^[A-Z0-9]{5,20}$/;
 export const PROFILE_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const MAX_LOCATION = 500;
@@ -34,6 +37,7 @@ export const REQUEST_KINDS = [
 	"default-domain",
 	"site-domain",
 	"exempt",
+	"rename",
 	"reset",
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
@@ -111,6 +115,7 @@ export type FleetRequest =
 	| { kind: "default-domain"; choice: DomainChoice }
 	| { kind: "site-domain"; slug: string; own_domain: DomainChoice | null }
 	| { kind: "exempt"; slug: string; address: string; action: ExemptAction }
+	| { kind: "rename"; slug: string; to: string }
 	| { kind: "reset"; slug: string };
 
 const empty = z.object({}).strict();
@@ -144,6 +149,11 @@ const exemptArgs = z
 			}),
 		action: z.enum(["add", "remove"]),
 	})
+	.strict();
+
+/** A queued rename: the new slug. `from` is added only when the worker moves the rows. */
+const renameArgs = z
+	.object({ to: z.string().regex(SLUG_RE, `takes ${SLUG_RULE}`) })
 	.strict();
 
 function ownDomainOf(args: {
@@ -248,6 +258,21 @@ export function parseRequest(
 			if (!parsed.success) return argsError(kind, parsed.error);
 			return { ok: true, request: { kind, slug: slugValue, ...parsed.data } };
 		}
+		case "rename": {
+			if (slugValue === null)
+				return { ok: false, reason: `${kind} needs a site` };
+			const parsed = renameArgs.safeParse(raw);
+			if (!parsed.success) return argsError(kind, parsed.error);
+			if (parsed.data.to === slugValue)
+				return {
+					ok: false,
+					reason: `bad arguments for ${kind}: the new slug is the current one`,
+				};
+			return {
+				ok: true,
+				request: { kind, slug: slugValue, to: parsed.data.to },
+			};
+		}
 	}
 }
 
@@ -286,6 +311,12 @@ export function requestColumns(request: FleetRequest): {
 				kind: request.kind,
 				slug: request.slug,
 				args: { address: request.address, action: request.action },
+			};
+		case "rename":
+			return {
+				kind: request.kind,
+				slug: request.slug,
+				args: { to: request.to },
 			};
 	}
 }
@@ -436,6 +467,10 @@ export const siteStatus = z.object({
 		.optional(),
 	/** The Box's journal no longer had the cursor: some events were lost before these. */
 	history_gap: z.boolean().optional(),
+	/** Set on the old slug's row while a rename is between its steps 2 and 6: the new slug. */
+	renaming_to: slug.optional(),
+	/** Set on the new slug's row from step 6 of a rename until its last step: the old slug. */
+	renamed_from: slug.optional(),
 	/** The Site's folder in the backup store: the slug it was added with, kept through a rename. */
 	store_id: z
 		.string()
@@ -443,7 +478,12 @@ export const siteStatus = z.object({
 		.regex(/^[a-z0-9-]+$/)
 		.optional(),
 });
-type PolledFields = "events" | "history_cursor" | "history_gap";
+type PolledFields =
+	| "events"
+	| "history_cursor"
+	| "history_gap"
+	| "renaming_to"
+	| "renamed_from";
 /**
  * One Site's status as stored; its Run may predate the disk fields, and
  * a row stored before the guard has no `blocked`.
@@ -507,6 +547,7 @@ export const KIND_LABELS: Record<RequestKind, string> = {
 	"default-domain": "Set fleet default",
 	"site-domain": "Set Box domain",
 	exempt: "Exempt a device",
+	rename: "Rename",
 	reset: "Reset",
 };
 

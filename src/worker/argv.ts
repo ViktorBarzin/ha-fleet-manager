@@ -63,6 +63,8 @@ function args(request: FleetRequest): string[] {
 				request.address,
 				...(request.action === "remove" ? ["--remove"] : []),
 			];
+		case "rename":
+			return ["rename", request.slug, request.to];
 	}
 }
 

@@ -12,6 +12,8 @@ export const fleetKeys = {
 	reset: (slug: string) => ["sites", slug, "reset"] as const,
 	events: (slug: string) => ["events", slug] as const,
 	requests: ["requests"] as const,
+	/** Under the Requests, so every Request change and the worker's row move refetch it. */
+	rename: (slug: string) => ["requests", "rename", slug] as const,
 	domains: ["domains"] as const,
 	profiles: ["profiles"] as const,
 	/** What the worker read in the backup store; it publishes this after each read. */
