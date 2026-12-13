@@ -5,7 +5,7 @@ plan: true
 
 # Reset a Box's Home Assistant, and back it up off the Box
 
-A Box's Home Assistant can break, and nothing backs it up today. With this plan, a Fleet admin or a client can reset it to the base we ship. Anyone can restore a nightly backup from Home Assistant.
+A Box's Home Assistant can break, and nothing backs it up today. With this plan, a Fleet admin or a client can reset it to the base we ship. Anyone can restore a weekly backup from Home Assistant.
 
 <p class="swatches"><span style="--c:#a5d8ff">people</span> <span style="--c:#d0bfff">Fleet admins</span> <span style="--c:#b2f2bb">the fleet</span> <span style="--c:#ffd8a8">store</span> <span class="deny">denied</span></p>
 
@@ -27,7 +27,7 @@ Each Box sends backups to one store on our server. Each Site sees only its own f
   {"type": "rectangle", "id": "repo", "x": 640, "y": 230, "width": 340, "height": 70, "backgroundColor": "#e9ecef", "label": {"text": "Site repo: config history", "fontSize": 16}},
   {"type": "rectangle", "id": "fm", "x": 640, "y": 360, "width": 340, "height": 90, "backgroundColor": "#d0bfff", "label": {"text": "Fleet manager + worker\nReset, prune, alerts", "fontSize": 16}},
   {"type": "arrow", "start": {"id": "devvm"}, "end": {"id": "store"}, "strokeColor": "#6741d9", "label": {"text": "golden/", "fontSize": 14}},
-  {"type": "arrow", "start": {"id": "ha"}, "end": {"id": "store"}, "strokeColor": "#2f9e44", "label": {"text": "nightly backup, own login", "fontSize": 14}},
+  {"type": "arrow", "start": {"id": "ha"}, "end": {"id": "store"}, "strokeColor": "#2f9e44", "label": {"text": "weekly backup, own login", "fontSize": 14}},
   {"type": "arrow", "start": {"id": "host"}, "end": {"id": "repo"}, "strokeColor": "#495057", "label": {"text": "01:30 export", "fontSize": 14}},
   {"type": "arrow", "start": {"id": "fm"}, "end": {"id": "host"}, "strokeColor": "#6741d9", "label": {"text": "fleet-ops reset", "fontSize": 14}}
 ]
@@ -63,9 +63,9 @@ A Reset holds the Run lock from start to end. A backup counts only when the stor
 
 | Rule | Value |
 |---|---|
-| Nightly backup | 02:00 site time, encrypted with the Site key |
-| Kept | 7 nightly per Site; pre-Reset 30 days |
-| Alerts | store above 80%; Site backup older than 36 h; worker read older than 1 h |
+| Weekly backup | Sunday 02:00 site time, encrypted with the Site key |
+| Kept | 4 weekly per Site; pre-Reset 30 days |
+| Alerts | store above 80%; Site backup older than 8 days; worker read older than 1 h |
 | Golden logins | owner renamed to the Site admin, other users deleted, tokens revoked |
 | Config export | leaves out database, logs, backups, logins, 2FA, Site key |
 | Accepted limit | any Home Assistant user can start a Reset through the API |

@@ -2,13 +2,13 @@
  * The worker's read of the fleet backup store (research R10), every 10
  * minutes beside the status poll. It lists the store over WebDAV at
  * `<url>/all/` with the admin login, prunes each Site's folder
- * (backup.keeps-seven, backup.pre-reset-30d), and stores what it found in
+ * (backup.keeps-four, backup.pre-reset-30d), and stores what it found in
  * backup_status: each Site's newest backup and bytes, the totals with the
  * quota, and the current golden backup without its key or owner login.
  *
  * Home Assistant's webdav agent writes each backup as `<base>.tar`, then
  * `<base>.metadata.json`, which holds AgentBackup.as_dict()
- * (homeassistant/components/webdav/backup.py). A nightly backup has
+ * (homeassistant/components/webdav/backup.py). A weekly backup has
  * `extra_metadata.with_automatic_settings` true; a pre-Reset backup has a
  * name that starts with "Pre-Reset "; anything else was made by hand and is
  * never deleted here. A `.tar` with no metadata file is an upload in
@@ -45,7 +45,7 @@ export interface StoreSettings {
 	quotaBytes: number;
 }
 
-export const NIGHTLY_KEPT = 7;
+export const WEEKLY_KEPT = 4;
 export const PRE_RESET_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 /** A `.tar` with no metadata this long after its last write was cut off. */
 export const UNFINISHED_TAR_MS = 24 * 60 * 60 * 1000;
@@ -56,7 +56,7 @@ const RETRY_DELAY_MS = 1_000;
 const TAR = ".tar";
 const METADATA = ".metadata.json";
 
-export type BackupKind = "nightly" | "pre-reset" | "by-hand";
+export type BackupKind = "weekly" | "pre-reset" | "by-hand";
 
 /** One backup in a Site's folder: the base name of its two files. */
 export interface SiteBackup {
@@ -66,7 +66,7 @@ export interface SiteBackup {
 }
 
 /**
- * The backups the store's rules delete now: nightly ones beyond the 7
+ * The backups the store's rules delete now: weekly ones beyond the 4
  * newest, whichever instance made them, and pre-Reset ones older than 30
  * days. Backups made by hand stay.
  */
@@ -74,15 +74,15 @@ export function backupsToPrune(
 	backups: readonly SiteBackup[],
 	now: Date,
 ): SiteBackup[] {
-	const nightly = backups
-		.filter((b) => b.kind === "nightly")
+	const weekly = backups
+		.filter((b) => b.kind === "weekly")
 		.sort((a, b) => b.date.getTime() - a.date.getTime());
 	const oldPreReset = backups.filter(
 		(b) =>
 			b.kind === "pre-reset" &&
 			b.date.getTime() < now.getTime() - PRE_RESET_KEEP_MS,
 	);
-	return [...nightly.slice(NIGHTLY_KEPT), ...oldPreReset];
+	return [...weekly.slice(WEEKLY_KEPT), ...oldPreReset];
 }
 
 const isoTime = z
@@ -100,7 +100,7 @@ const backupMetadata = z.object({
 });
 
 function backupKind(meta: z.infer<typeof backupMetadata>): BackupKind {
-	if (meta.extra_metadata?.with_automatic_settings === true) return "nightly";
+	if (meta.extra_metadata?.with_automatic_settings === true) return "weekly";
 	if (meta.name.startsWith("Pre-Reset ")) return "pre-reset";
 	return "by-hand";
 }

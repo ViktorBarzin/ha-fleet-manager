@@ -59,7 +59,7 @@ Facts marked "source" were read in the Home Assistant 2026.12.2 code installed o
 - **Decision**:
   1. Delete every `webdav` entry that came with the golden backup.
   2. Add one entry through `config_entries/flow` with the store URL, the Site login and `backup_path=/`.
-  3. Send `backup/config/update` with `create_backup.agent_ids=[<entry>]`, `include_database=true` and `password=<site backup key>`, plus `retention.copies=7` and a daily schedule at 02:00 site time.
+  3. Send `backup/config/update` with `create_backup.agent_ids=[<entry>]`, `include_database=true` and `password=<site backup key>`, plus `retention.copies=4` and a weekly schedule, `recurrence=custom_days` with `days=["sun"]`, at 02:00 site time (Viktor, 2026-12-13).
 - **Rationale**: 02:00 runs before the 03:00 updates and the 03:30-04:50 reboot window. Encryption is on by default (source: `backup/config.py:208`). Retention deletes only automatic backups (source: `backup/config.py:701`).
 
 ## R6. Reset on the Box
@@ -99,14 +99,14 @@ Facts marked "source" were read in the Home Assistant 2026.12.2 code installed o
 ## R10. Pruning and alerts
 
 - **Decision**: Every 10 minutes the worker lists `/all/sites/` with the admin login:
-  1. Delete nightly backups beyond the 7 newest per Site, whichever instance made them. Home Assistant's own retention counts only the current instance (challenger A: `backup/manager.py:860-872`).
+  1. Delete weekly backups beyond the 4 newest per Site, whichever instance made them. Home Assistant's own retention counts only the current instance (challenger A: `backup/manager.py:860-872`).
   2. Delete pre-Reset backups older than 30 days.
   3. Store each Site's newest backup time and bytes, and the total, in `backup_status`.
   4. The web app's `/metrics`, which is scraped (challenger B: `up{namespace="ha-fleet"}=1`), gives:
      - `ha_fleet_backup_store_bytes` and `ha_fleet_backup_store_quota_bytes`
      - `ha_fleet_site_backup_newest_seconds{site}` for every provisioned Site, with its provisioning time when it has no backup
      - `ha_fleet_backup_status_read_seconds`
-  5. PrometheusRules: `HAFleetBackupStoreNearFull` above 80%, `HAFleetSiteBackupStale` after 36 h, and `HAFleetBackupStatusStale` when the worker has not read the store for 1 h.
+  5. PrometheusRules: `HAFleetBackupStoreNearFull` above 80%, `HAFleetSiteBackupStale` after 8 days, and `HAFleetBackupStatusStale` when the worker has not read the store for 1 h.
 - **Rationale**: Without the extra series and the third rule, a Site without backups, or a stopped worker, would go unnoticed (challenger B).
 
 ## R11. Secrets and Vault paths

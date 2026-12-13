@@ -300,8 +300,8 @@ test("backup.settings-shown: Show logins reveals the store URL, the Site's store
 	await expect(store).toContainText("site-sim1-v1");
 	await expect(store).toContainText("e2e-store-password");
 	await expect(store).toContainText("e2e-backup-key");
-	await expect(store).toContainText("Every day at 02:00 Site time, keep 7");
-	// backup.nightly-full: what a full backup holds.
+	await expect(store).toContainText("Every Sunday at 02:00 Site time, keep 4");
+	// backup.weekly-full: what a full backup holds.
 	await expect(store).toContainText(
 		"all add-ons and the folders Share, SSL and Local add-ons",
 	);

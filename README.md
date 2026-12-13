@@ -109,10 +109,12 @@ running."
 Every 10 minutes, with the status poll, the worker reads the fleet backup
 store over WebDAV at `<HA_FLEET_BACKUPS_URL>/all/` with the `admin` login
 (`src/worker/store.ts`). Home Assistant writes each backup in a Site's
-folder `sites/<slug>/` as `<base>.tar` and `<base>.metadata.json`. A
-nightly backup has `extra_metadata.with_automatic_settings` true; the
-worker keeps the 7 newest per Site, whichever Home Assistant instance made
-them, and deletes the rest. A backup named `Pre-Reset ...` is deleted after
+folder `sites/<store id>/` as `<base>.tar` and `<base>.metadata.json`; the
+store id is the slug the Site was added with, which a rename keeps. A
+weekly backup (Sundays at 02:00 Site time) has
+`extra_metadata.with_automatic_settings` true; the worker keeps the 4
+newest per Site, whichever Home Assistant instance made them, and deletes
+the rest. A backup named `Pre-Reset ...` is deleted after
 30 days. A backup made by hand, or a `.tar` whose metadata does not
 parse, is never deleted. A `.tar` with no metadata file at all is an upload
 under way or one that was cut off (Home Assistant leaves those behind and

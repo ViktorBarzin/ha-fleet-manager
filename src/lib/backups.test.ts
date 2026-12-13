@@ -9,10 +9,10 @@ test("golden.shown: sizes read in binary units", () => {
 	expect(formatBytes(10_737_418_240)).toBe("10.0 GiB");
 });
 
-test("backup.settings-shown, backup.nightly-full: the settings name every part of a full backup, and media left out", () => {
+test("backup.settings-shown, backup.weekly-full: the settings name every part of a full backup, and media left out", () => {
 	for (const part of [
-		"02:00 Site time",
-		"keep 7",
+		"Every Sunday at 02:00 Site time",
+		"keep 4",
 		"history",
 		"all add-ons",
 		"Share",

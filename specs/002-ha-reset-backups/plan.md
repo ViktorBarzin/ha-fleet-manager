@@ -6,7 +6,7 @@
 
 ## Summary
 
-Every Box sends a nightly encrypted Home Assistant backup to one WebDAV store on our Garage. The store holds 10 GiB for all Sites, and each Site has its own login, derived from one secret, that reaches only its folder.
+Every Box sends a weekly encrypted Home Assistant backup, Sundays at 02:00 Site time, to one WebDAV store on our Garage. The store holds 10 GiB for all Sites, and each Site has its own login, derived from one secret, that reaches only its folder.
 
 A Reset, from the fleet manager or a button in Home Assistant, holds the Run lock, backs up to the store, then deletes the Home Assistant VM disk. The playbook makes a new disk and provisions it. Provisioning onboards the Site admin first, then restores the golden backup saved from the devvm, renames its owner and revokes its tokens.
 
@@ -35,7 +35,7 @@ A nightly timer exports the config to the Site repo for history. Decisions, sour
 - CI cannot write `secret/ha-fleet/*`, so the store's secrets go to `secret/ha-fleet-backups`.
 - The infra main checkout holds another session's staged change, so infra work happens in a separate clone.
 
-**Scale/Scope**: 1 real Box today and a few per year; 7 nightly backups per Site; 10 GiB in total
+**Scale/Scope**: 1 real Box today and a few per year; 4 weekly backups per Site; 10 GiB in total
 
 ## Constitution Check
 

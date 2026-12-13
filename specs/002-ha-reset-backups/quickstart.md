@@ -21,7 +21,7 @@ Run these on the simulated Box (infra doc, "Testing with a simulated box", Site 
 
 ## 2. Backups
 
-1. Wait for 02:00 site time, or press "Back up now with automatic settings" in Home Assistant. Expected: the store has a file under `sites/sim1/`. Home Assistant's Backups page lists it, and nothing from another Site. (`backup.nightly-full`, `backup.own-folder`)
+1. Wait for Sunday 02:00 site time, or press "Back up now with automatic settings" in Home Assistant. Expected: the store has a file under `sites/sim1/`. Home Assistant's Backups page lists it, and nothing from another Site. (`backup.weekly-full`, `backup.own-folder`)
 2. Downloading the file and opening it without the Site key fails. (`backup.encrypted-per-site`)
 3. Change a setting, then restore the backup from Home Assistant's Backups page. Expected: the setting is back. (`backup.restore-in-ha`, `outcome.restore-without-us`)
 4. Show logins on the Site page reveals the store URL, the Site's store login and the key. (`backup.settings-shown`)
@@ -50,9 +50,9 @@ Run these on the simulated Box (infra doc, "Testing with a simulated box", Site 
 ## 6. Alerts
 
 1. Set the bucket quota to 20 MiB for the test. Expected: `HAFleetBackupStoreNearFull` fires once the bucket is past 16 MiB. Put the quota back after. (`backup.alert-near-quota`)
-2. Remove the backup location in `sim1`'s Home Assistant. Expected: `HAFleetSiteBackupStale` fires 36 h after the last backup. To shorten the test, run the rule with a 1-minute threshold. (`backup.alert-stale`)
+2. Remove the backup location in `sim1`'s Home Assistant. Expected: `HAFleetSiteBackupStale` fires 8 days after the last backup. To shorten the test, run the rule with a 1-minute threshold. (`backup.alert-stale`)
 3. In Prometheus, evaluate `HAFleetBackupStatusStale`'s expression with 60 s in place of 3600. Expected: it is true for a moment before each 10-minute poll, and false right after one.
-4. Put 8 nightly backups of `sim1` in the store, one made by an earlier instance, and a pre-Reset backup dated 31 days ago. Expected: after the next poll, the 7 newest nightly ones stay, and the pre-Reset one is gone. (`backup.keeps-seven`, `backup.pre-reset-30d`)
+4. Put 5 weekly backups of `sim1` in the store, one made by an earlier instance, and a pre-Reset backup dated 31 days ago. Expected: after the next poll, the 4 newest weekly ones stay, and the pre-Reset one is gone. (`backup.keeps-four`, `backup.pre-reset-30d`)
 
 ## 7. No touch after provisioning
 
