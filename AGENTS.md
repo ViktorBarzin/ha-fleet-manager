@@ -316,17 +316,14 @@ together:
   state instead of failing.
 - Words in the UI follow the fleet glossary: Site, Box, Service tag,
   Enrollment, Run, Release, Rotation, Request, Fleet admin, Installer login,
-  fleet default. Exceptions, each because the glossary word was too
-  technical for a Fleet admin who is not technical:
-  - buttons and labels call a Run "apply config" ("Apply config now",
-    "Last apply"), since "Run" alone did not say what it does;
-  - the menu, page titles and History call the Golden backup the
-    "Template", the Enroll page "Add Site" (its button and Request label
-    too) and the Connections page "Domains", after the names other
-    products use (Word and Intune templates, "Add device", Cloudflare and
-    Squarespace "Domains").
-  Code, routes (`/enroll`, `/connections`, `/base`), Request kinds and the
-  glossary keep the glossary words.
+  Domain, Fleet default. The glossary also records the plainer names the
+  menu, page titles and History use: the Template (Golden backup) and Add
+  Site (asking for an Enrollment: its page, button and Request label).
+  They follow other products (Word and Intune templates, "Add device").
+  One exception: buttons and labels call a Run "apply config" ("Apply
+  config now", "Last apply"), since "Run" alone did not say what it does.
+  Code, routes (`/enroll`, `/connections`, `/base`) and Request kinds keep
+  the older words.
 - jsonb columns use the `jsonb` helper in `schema.server.ts`, not Drizzle's:
   Drizzle's stores a JSON string through Bun SQL.
 - This repo is public: no client names, client domains, addresses or
