@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-12
 
-**Status**: Draft
+**Status**: Implemented (2026-12-13)
 
 **Input**: User description: "Let's add the ability to rename the host in our admin UI, then rename the first Site." Decided with Viktor on 2026-12-12: the whole Site identity changes, the Site's config repo is renamed with its contents kept, Home Assistant is not touched, the address may be down for 1 to 2 minutes, and the stored history moves to the new slug.
 
