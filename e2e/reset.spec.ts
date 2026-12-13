@@ -143,7 +143,7 @@ test("reset.reports, reset.backup-first: the steps from the Box's history, with 
 	await expect(state).toContainText("No backup");
 	await expect(state).toContainText("Home Assistant did not answer");
 	await expect(state).toContainText("Wiped");
-	await expect(state).toContainText("from golden backup 0123456789ab");
+	await expect(state).toContainText("from template 0123456789ab");
 	await expect(
 		page.getByRole("button", { name: "Reset", exact: true }),
 	).toBeEnabled();
@@ -359,6 +359,6 @@ test("golden.shown: /base says the store is not read, then none saved, then the 
 	await expect(golden).toContainText("by fleet-admin-1");
 	await expect(golden).not.toContainText("unknown");
 	await shot(page, "golden");
-	await expect(page.getByRole("link", { name: "Golden backup" })).toBeVisible();
+	await expect(page.getByRole("link", { name: "Template" })).toBeVisible();
 	expect(errors).toEqual([]);
 });

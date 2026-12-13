@@ -32,10 +32,10 @@ export const Route = createFileRoute("/_fleet")({
 
 const NAV = [
 	{ to: "/", label: "Fleet" },
-	{ to: "/enroll", label: "Enroll" },
-	{ to: "/connections", label: "Connections" },
+	{ to: "/enroll", label: "Add Site" },
+	{ to: "/connections", label: "Domains" },
 	{ to: "/history", label: "History" },
-	{ to: "/base", label: "Golden backup" },
+	{ to: "/base", label: "Template" },
 	{ to: "/stick", label: "USB stick" },
 	{ to: "/how", label: "How it works" },
 ] as const;

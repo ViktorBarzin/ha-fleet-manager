@@ -121,7 +121,7 @@ test("the Fleet shows each Site's Stage, and a Site's page times every step", as
 	const errors = collectErrors(page);
 	await page.getByLabel("Site").fill("site-2");
 	await page.getByLabel("Service tag").fill("NEW0001");
-	await page.getByRole("button", { name: "Enroll" }).click();
+	await page.getByRole("button", { name: "Add Site" }).click();
 	await expect(page.getByTestId("enroll-queued")).toBeVisible();
 
 	await page.getByRole("link", { name: "Fleet", exact: true }).click();
@@ -176,7 +176,7 @@ async function enrolledSitePage(
 	const page = await signedInPage(browser, who, "/enroll");
 	await page.getByLabel("Site").fill(slug);
 	await page.getByLabel("Service tag").fill(tag);
-	await page.getByRole("button", { name: "Enroll" }).click();
+	await page.getByRole("button", { name: "Add Site" }).click();
 	await expect(page.getByTestId("enroll-queued")).toBeVisible();
 	await page.goto(`/sites/${slug}`);
 	return page;

@@ -71,8 +71,8 @@ export function ResetSection({
 			}
 		>
 			<p className="text-sm text-muted-foreground">
-				Wipes Home Assistant and sets it up again from the golden backup, with
-				the Site's own logins. It is down for up to an hour. The Box backs it up
+				Wipes Home Assistant and sets it up again from the template, with the
+				Site's own logins. It is down for up to an hour. The Box backs it up
 				first when it can; Home Assistant's Backups page restores that backup.
 			</p>
 			{state.isError ? <ErrorNote error={state.error} /> : null}

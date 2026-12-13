@@ -18,8 +18,8 @@ function BasePage() {
 	});
 	return (
 		<main className="flex flex-col gap-4">
-			<h2 className="text-lg font-semibold">Golden backup</h2>
-			<Section title="Current golden backup">
+			<h2 className="text-lg font-semibold">Template</h2>
+			<Section title="Current template">
 				{golden.isPending ? (
 					<p className="text-sm text-muted-foreground">Loading...</p>
 				) : golden.isError ? (
@@ -37,7 +37,7 @@ function BasePage() {
 						className="text-sm text-muted-foreground"
 						data-testid="golden-none"
 					>
-						No golden backup is saved. Boxes are provisioned from a fresh Home
+						No template is saved. Boxes are provisioned from a fresh Home
 						Assistant. Store read <When iso={golden.data.readAt} />.
 					</p>
 				) : (

@@ -33,9 +33,9 @@ any apply.
 ### Domains
 
 A box's hostname is `<host_prefix><slug>.<domain>`. A box follows the fleet
-default domain unless its site entry has an own domain. The Connections page
-queues `homelab fleet domain default` and `homelab fleet domain set`, which
-move every box the change applies to. One fleet Cloudflare token reaches
+default domain unless its site entry has an own domain. The Domains page
+(`/connections`) queues `homelab fleet domain default` and `homelab fleet
+domain set`, which move every box the change applies to. One fleet Cloudflare token reaches
 every zone, including a client's zone in the client's own account. Details:
 infra doc, "Domains".
 
@@ -316,9 +316,17 @@ together:
   state instead of failing.
 - Words in the UI follow the fleet glossary: Site, Box, Service tag,
   Enrollment, Run, Release, Rotation, Request, Fleet admin, Installer login,
-  fleet default. One exception: buttons and labels call a Run "apply
-  config" ("Apply config now", "Last apply"), since "Run" alone did not say
-  what it does; code and the Request kind stay `run`.
+  fleet default. Exceptions, each because the glossary word was too
+  technical for a Fleet admin who is not technical:
+  - buttons and labels call a Run "apply config" ("Apply config now",
+    "Last apply"), since "Run" alone did not say what it does;
+  - the menu, page titles and History call the Golden backup the
+    "Template", the Enroll page "Add Site" (its button and Request label
+    too) and the Connections page "Domains", after the names other
+    products use (Word and Intune templates, "Add device", Cloudflare and
+    Squarespace "Domains").
+  Code, routes (`/enroll`, `/connections`, `/base`), Request kinds and the
+  glossary keep the glossary words.
 - jsonb columns use the `jsonb` helper in `schema.server.ts`, not Drizzle's:
   Drizzle's stores a JSON string through Bun SQL.
 - This repo is public: no client names, client domains, addresses or

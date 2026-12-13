@@ -132,7 +132,7 @@ function step(event: ResetEvent): ResetStep | null {
 		case "golden_skipped":
 			return {
 				kind: event.kind,
-				label: "Golden backup not used",
+				label: "Template not used",
 				at,
 				detail: reason,
 			};
@@ -143,7 +143,7 @@ function step(event: ResetEvent): ResetStep | null {
 				label: "Provisioned",
 				at,
 				detail: sha
-					? `from golden backup ${shortSha(sha)}`
+					? `from template ${shortSha(sha)}`
 					: "from a fresh Home Assistant",
 			};
 		}

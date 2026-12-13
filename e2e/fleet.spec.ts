@@ -25,7 +25,7 @@ test.beforeEach(async () => {
 	await addUser(who, [app.adminsGroup]);
 });
 
-test("Enroll checks each field like the CLI, then queues one Request", async ({
+test("Add Site checks each field like the CLI, then queues one Request", async ({
 	browser,
 }) => {
 	const page = await signedInPage(browser, who, "/enroll");
@@ -41,7 +41,7 @@ test("Enroll checks each field like the CLI, then queues one Request", async ({
 	await shot(page, "enroll-profile");
 	await page.getByLabel("Site").fill("Client Name");
 	await page.getByLabel("Service tag").fill("ab1");
-	await page.getByRole("button", { name: "Enroll" }).click();
+	await page.getByRole("button", { name: "Add Site" }).click();
 	await expect(page.getByTestId("slug-error")).toBeVisible();
 	await expect(page.getByTestId("service_tag-error")).toBeVisible();
 	await expect(page.getByTestId("profile-error")).toHaveCount(0);
@@ -50,7 +50,7 @@ test("Enroll checks each field like the CLI, then queues one Request", async ({
 	await page.getByLabel("Site").fill("site-7");
 	await page.getByLabel("Service tag").fill("abc1234");
 	await page.getByLabel("Location").fill("Street 1, flat 2");
-	await page.getByRole("button", { name: "Enroll" }).click();
+	await page.getByRole("button", { name: "Add Site" }).click();
 	await expect(page.getByTestId("enroll-queued")).toBeVisible();
 	expect(await storedRequests()).toEqual([
 		{
@@ -69,7 +69,7 @@ test("Enroll checks each field like the CLI, then queues one Request", async ({
 	expect(errors).toEqual([]);
 });
 
-test("Enroll picks another profile, and the server refuses one the fleet repo no longer has", async ({
+test("Add Site picks another profile, and the server refuses one the fleet repo no longer has", async ({
 	browser,
 }) => {
 	await call("/profiles", { names: ["wyse-5070.yml", "nuc-12.yml"] });
@@ -82,7 +82,7 @@ test("Enroll picks another profile, and the server refuses one the fleet repo no
 	await page.getByLabel("Service tag").fill("abc1234");
 	// The file goes from the fleet repo after the page loaded.
 	await call("/profiles", { names: ["wyse-5070.yml"] });
-	await page.getByRole("button", { name: "Enroll" }).click();
+	await page.getByRole("button", { name: "Add Site" }).click();
 	await expect(page.getByRole("alert")).toHaveText(
 		'Profile "nuc-12" is not in the fleet repo. Pick one of: wyse-5070.',
 	);
@@ -98,7 +98,7 @@ test("Enroll picks another profile, and the server refuses one the fleet repo no
 	expect(errors).toEqual([]);
 });
 
-test("Enroll shows the form with an error when the profile list cannot be loaded", async ({
+test("Add Site shows the form with an error when the profile list cannot be loaded", async ({
 	browser,
 }) => {
 	await call("/profiles", { status: 503 });
@@ -290,7 +290,7 @@ test("a Box with Secure Boot off or an unencrypted disk is warned about on the F
 	expect(errors).toEqual([]);
 });
 
-test("Enroll starts on the fleet default and can give the Box its own domain and prefix", async ({
+test("Add Site starts on the fleet default and can give the Box its own domain and prefix", async ({
 	browser,
 }) => {
 	await seedDomains({ domain: "example.com", host_prefix: "fleet-" }, [
@@ -329,7 +329,7 @@ test("Enroll starts on the fleet default and can give the Box its own domain and
 	);
 	await page.getByLabel("Service tag").fill("abc1234");
 	await shot(page, "enroll-domain");
-	await page.getByRole("button", { name: "Enroll" }).click();
+	await page.getByRole("button", { name: "Add Site" }).click();
 	await expect(page.getByTestId("enroll-queued")).toBeVisible();
 	expect(await storedRequests()).toEqual([
 		{
@@ -378,7 +378,7 @@ test("Enroll starts on the fleet default and can give the Box its own domain and
 	expect(errors).toEqual([]);
 });
 
-test("Connections waits for the domain list, then says how a domain gets there, and shows the picker once the worker stores some", async ({
+test("Domains waits for the domain list, then says how a domain gets there, and shows the picker once the worker stores some", async ({
 	browser,
 }) => {
 	const page = await signedInPage(browser, who, "/connections");

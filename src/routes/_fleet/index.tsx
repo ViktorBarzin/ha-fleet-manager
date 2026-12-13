@@ -136,9 +136,9 @@ function FleetPage() {
 				<p className="text-muted-foreground" data-testid="no-sites">
 					No Sites yet.{" "}
 					<Link to="/enroll" className="underline">
-						Enroll
-					</Link>{" "}
-					the first Box.{" "}
+						Add the first Site
+					</Link>
+					.{" "}
 					<Link to="/how" className="underline">
 						How it works
 					</Link>{" "}

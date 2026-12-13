@@ -1,6 +1,6 @@
 /**
  * The domain fields: one Box's domain (its page, Enroll) and the fleet
- * default (Connections). Client safe.
+ * default (Domains). Client safe.
  */
 import { Field } from "#/components/fleet";
 import { Input } from "#/components/ui/input";
@@ -130,7 +130,7 @@ export function BoxDomainFields({
 			)}
 			<p className="text-sm" data-testid="box-preview">
 				{shown === null ? (
-					"No fleet default yet. Pick a domain, or set the default on Connections."
+					"No fleet default yet. Pick a domain, or set the default on Domains."
 				) : (
 					<>
 						The Box will be reached at <Hostname>{shown}</Hostname>

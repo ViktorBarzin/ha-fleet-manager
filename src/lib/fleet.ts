@@ -540,7 +540,7 @@ export const APPLY_HINT =
 
 /** Labels for the History page. */
 export const KIND_LABELS: Record<RequestKind, string> = {
-	enroll: "Enroll",
+	enroll: "Add Site",
 	remove: "Remove",
 	run: "Apply config",
 	rotate: "Rotate tunnel",

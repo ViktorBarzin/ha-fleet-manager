@@ -31,7 +31,7 @@ const STEPS: {
 		n: 1,
 		title: "Service tag",
 		who: "Fleet admin",
-		what: "Name the Site on Enroll. Without a Service tag it is saved as planned. The Installer sends a photo of the label on the Box; type the tag on the Site's page.",
+		what: "Name the Site on Add Site. Without a Service tag it is saved as planned. The Installer sends a photo of the label on the Box; type the tag on the Site's page.",
 		time: "until the photo arrives",
 		shows: "Waiting for the Service tag",
 	},
@@ -174,7 +174,7 @@ function HowPage() {
 						Give it to one Box on that Box's page, or make it the fleet default
 						on{" "}
 						<Link to="/connections" className="underline">
-							Connections
+							Domains
 						</Link>
 						. Every Box without a domain of its own follows the default.
 					</li>

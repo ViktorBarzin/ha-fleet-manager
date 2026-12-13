@@ -107,13 +107,13 @@ function EnrollPage() {
 
 	return (
 		<main className="flex max-w-xl flex-col gap-4">
-			<Section title="Enroll a Box">
+			<Section title="Add a Site">
 				<p className="text-sm text-muted-foreground">
 					The Box installs itself on its next USB boot, within 30 days. Its HA
-					admin login and Installer login appear on the Site page once the
-					enrollment ran. No Service tag yet? Leave it empty: the Site is saved
-					as planned, and you enroll it from its page when the photo of the
-					label arrives.
+					admin login and Installer login appear on the Site page once the Site
+					is added. No Service tag yet? Leave it empty: the Site is saved as
+					planned, and you finish it from its page when the photo of the label
+					arrives.
 				</p>
 				<form className="flex flex-col gap-3" onSubmit={submit} noValidate>
 					<Field
@@ -194,7 +194,7 @@ function EnrollPage() {
 						className="self-start"
 						disabled={enroll.isPending || profileList.length === 0}
 					>
-						{form.service_tag.trim() === "" ? "Save as planned" : "Enroll"}
+						{form.service_tag.trim() === "" ? "Save as planned" : "Add Site"}
 					</Button>
 				</form>
 				{enroll.data?.planned ? (
@@ -211,7 +211,7 @@ function EnrollPage() {
 					</output>
 				) : enroll.isSuccess ? (
 					<output className="text-sm" data-testid="enroll-queued">
-						Enrollment queued. Follow it on{" "}
+						Adding the Site. Follow it on{" "}
 						<Link
 							to="/sites/$slug"
 							params={{ slug: enroll.data.slug }}

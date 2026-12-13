@@ -334,7 +334,7 @@ describe("parseRequest", () => {
 		expect(kindLabel("exempt")).toBe("Exempt a device");
 		expect(kindLabel("default-domain")).toBe("Set fleet default");
 		expect(kindLabel("site-domain")).toBe("Set Box domain");
-		expect(kindLabel("enroll")).toBe("Enroll");
+		expect(kindLabel("enroll")).toBe("Add Site");
 		expect(kindLabel("reset")).toBe("Reset");
 		expect(kindLabel("use-domain")).toBe("use-domain");
 	});

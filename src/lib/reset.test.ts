@@ -131,7 +131,7 @@ describe("resetView", () => {
 			kind: "provisioned",
 			label: "Provisioned",
 			at: "2026-12-12T10:40:00Z",
-			detail: "from golden backup 0123456789ab",
+			detail: "from template 0123456789ab",
 		});
 	});
 
@@ -162,7 +162,7 @@ describe("resetView", () => {
 			["Started", null],
 			["No backup", "Home Assistant did not answer"],
 			["Wiped", null],
-			["Golden backup not used", "the restore failed"],
+			["Template not used", "the restore failed"],
 			["Provision failed", "no answer"],
 		]);
 	});
