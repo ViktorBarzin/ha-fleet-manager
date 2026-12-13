@@ -18,8 +18,9 @@
  * When either fails, the Request fails and nothing runs.
  *
  * With a backup store configured, it reads the store at start and beside
- * every status poll (store.ts): it prunes old backups and stores sizes,
- * newest backups and the golden backup in backup_status.
+ * the status poll every 10 minutes (store.ts), but not after a Request: it
+ * prunes old backups and stores sizes, newest backups and the golden backup
+ * in backup_status.
  */
 import { getLogger, type Logger } from "@viktorbarzin/log";
 
