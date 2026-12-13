@@ -296,14 +296,14 @@ test("Enroll starts on the fleet default and can give the Box its own domain and
 	const preview = page.getByTestId("box-preview");
 	await expect(select).toHaveValue("");
 	await expect(select.locator("option")).toHaveText([
-		"Fleet default (fleet-<site>.example.com)",
+		"Fleet default (example.com)",
 		"a.example",
 		"example.com",
 	]);
 	await expect(page.getByLabel("Host prefix")).toHaveCount(0);
 	await page.getByLabel("Site").fill("site-7");
 	await expect(select.locator("option").first()).toHaveText(
-		"Fleet default (fleet-site-7.example.com)",
+		"Fleet default (example.com)",
 	);
 	await expect(preview).toHaveText(
 		"The Box will be reached at fleet-site-7.example.com",
@@ -506,7 +506,7 @@ test("a Box page moves only that Box to its own domain, or back to the fleet def
 	await expect(page.getByTestId("box-follows")).toHaveText("the fleet default");
 	await expect(select).toHaveValue("");
 	await expect(select.locator("option")).toHaveText([
-		"Fleet default (fleet-site-1.example.com)",
+		"Fleet default (example.com)",
 		"b.example",
 		"example.com",
 	]);

@@ -35,13 +35,10 @@ export function boxHostname(
 	return choice === null ? null : hostname(choice, slug);
 }
 
-/** The first option of a Box's domain picker. An empty slug shows `<site>`. */
-export function defaultOptionLabel(
-	fleetDefault: DomainChoice | null,
-	slug: string,
-): string {
+/** The first option of a Box's domain picker: the default's domain, as the other options name theirs. */
+export function defaultOptionLabel(fleetDefault: DomainChoice | null): string {
 	if (fleetDefault === null) return "Fleet default (not set yet)";
-	return `Fleet default (${hostname(fleetDefault, slug || SITE_PLACEHOLDER)})`;
+	return `Fleet default (${fleetDefault.domain})`;
 }
 
 /** The option text: the domain, and why it cannot be chosen yet. */

@@ -108,9 +108,7 @@ export function BoxDomainFields({
 					}
 					className={SELECT_CLASS}
 				>
-					<option value={FOLLOW}>
-						{defaultOptionLabel(fleetDefault, slug)}
-					</option>
+					<option value={FOLLOW}>{defaultOptionLabel(fleetDefault)}</option>
 					{active.map((zone) => (
 						<option key={zone.domain} value={zone.domain}>
 							{zone.domain}

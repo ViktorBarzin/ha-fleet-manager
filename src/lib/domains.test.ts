@@ -58,19 +58,12 @@ describe("boxHostname", () => {
 });
 
 describe("defaultOptionLabel", () => {
-	test("names the hostname the Box gets from the default", () => {
-		expect(defaultOptionLabel(fleetDefault, "site-1")).toBe(
-			"Fleet default (fleet-site-1.b.example)",
-		);
-		expect(defaultOptionLabel(fleetDefault, "")).toBe(
-			"Fleet default (fleet-<site>.b.example)",
-		);
+	test("names the default domain alone, like the options under it", () => {
+		expect(defaultOptionLabel(fleetDefault)).toBe("Fleet default (b.example)");
 	});
 
 	test("says when there is no default yet", () => {
-		expect(defaultOptionLabel(null, "site-1")).toBe(
-			"Fleet default (not set yet)",
-		);
+		expect(defaultOptionLabel(null)).toBe("Fleet default (not set yet)");
 	});
 });
 
