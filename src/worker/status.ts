@@ -394,6 +394,9 @@ async function moveRenamedSites(
 	return { named, moved };
 }
 
+/** The Box event a Box writes when it gave up repairing itself; Slack hears each one. */
+export const NEEDS_PERSON_KIND = "needs_person";
+
 export interface SiteChange {
 	slug: string;
 	changes: string[];
@@ -414,7 +417,8 @@ export async function historyCursors(db: Db): Promise<[string, string][]> {
 /**
  * Store one poll, after moving the rows of a renamed Site to its new slug
  * (moveRenamedSites). Returns the Sites whose result, Release or HA version
- * changed, or whose offline alert fired (slack.ts offlineStep). A Site
+ * changed, whose offline alert fired (slack.ts offlineStep), or whose Box
+ * wrote a new needs_person event. A Site
  * polled with no Run keeps the Run and the blocked devices stored before,
  * since only a Box that answered says them; a Site polled at all loses its
  * plan. Its new events go to box_events and its cursor to the row; events
@@ -468,7 +472,6 @@ export async function storeStatus(
 				now,
 			);
 			if (offline.change !== null) changes.push(offline.change);
-			if (changes.length > 0) changed.push({ slug: site.slug, changes });
 			const changedAt = before && !moved ? before.changedAt : now;
 			const columns = {
 				payload: site,
@@ -503,13 +506,25 @@ export async function storeStatus(
 					fields: event.fields,
 				})),
 			];
-			if (rows.length > 0)
-				await tx
-					.insert(boxEvents)
-					.values(
-						rows.map((row) => ({ ...row, slug: site.slug, receivedAt: now })),
-					)
-					.onConflictDoNothing();
+			// Only rows stored now tell Slack, so an event read again stays quiet.
+			const inserted =
+				rows.length > 0
+					? await tx
+							.insert(boxEvents)
+							.values(
+								rows.map((row) => ({
+									...row,
+									slug: site.slug,
+									receivedAt: now,
+								})),
+							)
+							.onConflictDoNothing()
+							.returning({ kind: boxEvents.kind, message: boxEvents.message })
+					: [];
+			for (const row of inserted)
+				if (row.kind === NEEDS_PERSON_KIND)
+					changes.push(`needs a person: ${row.message}`);
+			if (changes.length > 0) changed.push({ slug: site.slug, changes });
 		}
 		const keepFrom = new Date(now.getTime() - HISTORY_KEEP_MS);
 		await tx

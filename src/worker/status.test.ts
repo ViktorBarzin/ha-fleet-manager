@@ -370,6 +370,34 @@ describe.skipIf(!adminUrl)("storeStatus and the Box history", () => {
 		);
 	}
 
+	test("a needs_person event tells Slack once, even when it is read again", async () => {
+		const stuck = event({
+			kind: "needs_person",
+			message: "The network chip is still stuck after 2 reboots.",
+		});
+		const first = await storeStatus(
+			t.db,
+			[{ ...site("site-1"), events: [event(), stuck] }],
+			t0,
+			true,
+		);
+		expect(first).toEqual([
+			{
+				slug: "site-1",
+				changes: [
+					"needs a person: The network chip is still stuck after 2 reboots.",
+				],
+			},
+		]);
+		const again = await storeStatus(
+			t.db,
+			[{ ...site("site-1"), events: [stuck] }],
+			t1,
+			true,
+		);
+		expect(again).toEqual([]);
+	});
+
 	test("stores new events in the Box's order, once each, and the cursor", async () => {
 		const out = event();
 		const back = event({

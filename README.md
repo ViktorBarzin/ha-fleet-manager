@@ -203,7 +203,9 @@ worker polls status at once. Slack hears of a status poll's changes: a new last
 Run result, Release or HA version at once; a Box offline only after the
 polls have seen it offline for 1 hour (one message, "offline for 1 h 2
 min"), and then "back online after 3 h 10 min" when it returns. A shorter
-drop tells Slack nothing, and a Box never on the VPN yet has no clock. After default-domain and site-domain, at start and on
+drop tells Slack nothing, and a Box never on the VPN yet has no clock. Each
+new `needs_person` Box event is one message, "needs a person: <the event's
+message>"; an event read again stays quiet. After default-domain and site-domain, at start and on
 every status poll it refreshes the cached `domain list --json` (one row in
 `domain_list`), so a change made with the CLI or in Cloudflare shows within
 one poll. A failed or garbled read keeps the list stored before; before the

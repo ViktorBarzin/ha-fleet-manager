@@ -1,8 +1,9 @@
 /**
  * Slack #alerts: one message per Site whose last Run result, Release or HA
- * version changed since the last status poll, or that has been offline for
- * an hour, or is back after such an hour. Every text is escaped, so nothing
- * a Box reports can mention a channel or form a link.
+ * version changed since the last status poll, that has been offline for an
+ * hour or is back after such an hour, or whose Box wrote a needs_person
+ * event (status.ts storeStatus). Every text is escaped, so nothing a Box
+ * reports can mention a channel or form a link.
  */
 import { type SiteStatus, shortRelease } from "#/lib/fleet";
 import { formatDuration } from "#/lib/guard";
