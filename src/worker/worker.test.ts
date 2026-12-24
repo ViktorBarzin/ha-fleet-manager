@@ -21,6 +21,7 @@ import {
 	boxEvents,
 	domainList,
 	plannedSites,
+	repoStatus,
 	requests,
 	siteStatus,
 } from "#/server/db/schema.server";
@@ -91,6 +92,10 @@ async function storedDomains(): Promise<DomainList | null> {
 	return row?.payload ?? null;
 }
 
+function setMirror(text: string) {
+	writeFileSync(join(dir, "mirror.json"), text);
+}
+
 function setStatus(sites: PolledSite[]) {
 	writeFileSync(join(dir, "status.json"), JSON.stringify(sites));
 }
@@ -116,6 +121,7 @@ function worker(
 			FAKE_LOG: join(dir, "log"),
 			FAKE_STATUS: join(dir, "status.json"),
 			FAKE_DOMAINS: join(dir, "domains.json"),
+			FAKE_MIRROR: join(dir, "mirror.json"),
 			...env,
 		},
 		slackWebhookUrl: "https://hooks.example/x",
@@ -156,15 +162,17 @@ beforeEach(async () => {
 	slack = [];
 	setStatus([site()]);
 	setDomains(JSON.stringify(domains));
+	setMirror("[]");
 	await t.db.delete(requests);
 	await t.db.delete(domainList);
 	await t.db.delete(siteStatus);
 	await t.db.delete(boxEvents);
 	await t.db.delete(plannedSites);
+	await t.db.delete(repoStatus);
 });
 
 describe.skipIf(!adminUrl)("the worker", () => {
-	test("at start it fails orphans, caches the domain list and polls status, with no Slack", async () => {
+	test("at start it fails orphans, caches the domain list, polls status and reads the GitHub copies, with no Slack", async () => {
 		const orphan = await queue("run", "site-1");
 		await t.db
 			.update(requests)
@@ -177,6 +185,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		expect(calls()).toEqual([
 			"fleet domain list --json",
 			"fleet status --json",
+			"fleet mirror --all --check --json",
 		]);
 		expect(await storedDomains()).toEqual(domains);
 		expect(
@@ -194,7 +203,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		expect(row.state).toBe("done");
 		expect(row.output).toContain(`did fleet run site-1`);
 		expect(row.output).toContain("homelab fleet: progress");
-		expect(calls().slice(2)).toEqual([
+		expect(calls().slice(3)).toEqual([
 			"fleet run site-1",
 			"fleet status --json",
 		]);
@@ -219,7 +228,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		]);
 		await queue("run", null);
 		await w.processNext();
-		expect(calls().slice(2, 3)).toEqual(["fleet run --all"]);
+		expect(calls().slice(3, 4)).toEqual(["fleet run --all"]);
 		expect(slack).toEqual(["HA fleet: site-1: Release aaaaaaa -&gt; bbbbbbb"]);
 	});
 
@@ -272,6 +281,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		expect(calls()).toEqual([
 			"fleet domain list --json",
 			"fleet status --json",
+			"fleet mirror --all --check --json",
 			"fleet status --json --history-cursor site-1=s=1;i=2",
 		]);
 		const events = await t.db.select().from(boxEvents);
@@ -298,7 +308,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		});
 		await w.processNext();
 		expect((await request(add)).state).toBe("done");
-		expect(calls().slice(2)).toEqual([
+		expect(calls().slice(3)).toEqual([
 			"fleet exempt site-1 192.168.1.50",
 			"fleet exempt site-1 fd00:1::/64 --remove",
 		]);
@@ -315,7 +325,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		const row = await request(id);
 		expect(row.state).toBe("failed");
 		expect(row.output).toBe('refused: unknown kind "use-domain"');
-		expect(calls().slice(2)).toEqual([]);
+		expect(calls().slice(3)).toEqual([]);
 		expect(slack).toEqual([]);
 	});
 
@@ -355,7 +365,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		});
 		await w.processNext();
 		expect((await request(id)).state).toBe("done");
-		expect(calls().slice(2)).toEqual([
+		expect(calls().slice(3)).toEqual([
 			"fleet domain default example.org --host-prefix=fleet-",
 			"fleet status --json",
 			"fleet domain list --json",
@@ -385,7 +395,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		await w.processNext();
 		await queue("site-domain", "site-1");
 		await w.processNext();
-		expect(calls().slice(2)).toEqual([
+		expect(calls().slice(3)).toEqual([
 			"fleet domain set site-1 example.org --host-prefix=",
 			"fleet status --json",
 			"fleet domain list --json",
@@ -418,7 +428,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 			host_prefix: "ha-",
 		});
 		await w.processNext();
-		expect(calls().slice(2)).toEqual([
+		expect(calls().slice(3)).toEqual([
 			"fleet add site-2 ABC1234 --profile=wyse-5070 --timezone=Europe/Sofia --no-vaultwarden --domain=example.org --host-prefix=ha-",
 			"fleet status --json",
 		]);
@@ -430,7 +440,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		const id = await queue("rename", "site-1", { to: "site-2" });
 		setStatus([site({ slug: "site-2", hostname: "fleet-site-2.example.com" })]);
 		expect(await w.processNext()).toBe(true);
-		expect(calls().slice(2)).toEqual([
+		expect(calls().slice(3)).toEqual([
 			"fleet rename site-1 site-2",
 			"fleet status --json",
 		]);
@@ -465,7 +475,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 			"refused: bad arguments for rename",
 		);
 		expect((await request(bad)).state).toBe("failed");
-		expect(calls().slice(2)).toEqual([]);
+		expect(calls().slice(3)).toEqual([]);
 	});
 
 	test("reset.fleet-manager: a Reset runs fleet reset with no stdin, then polls status so its first steps show", async () => {
@@ -476,7 +486,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		const row = await request(id);
 		expect(row.state).toBe("done");
 		expect(row.output).toContain("did fleet reset sim1");
-		expect(calls().slice(2)).toEqual([
+		expect(calls().slice(3)).toEqual([
 			"fleet reset sim1",
 			"fleet status --json",
 		]);
@@ -501,7 +511,7 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		expect(row.state).toBe("failed");
 		expect(row.output).toContain("homelab fleet: rotate failed on purpose");
 		expect(row.output).toContain("exit code 1");
-		expect(calls().slice(2)).toEqual([
+		expect(calls().slice(3)).toEqual([
 			"fleet tunnel rotate site-1",
 			"fleet status --json",
 		]);
@@ -583,6 +593,56 @@ describe.skipIf(!adminUrl)("the worker", () => {
 		}
 	}, 10_000);
 
+	test("mirror.alert-broken, config.alert-stale: start-up reads the GitHub copies and exports into repo_status; a failed or garbled read keeps them", async () => {
+		const sim1 = {
+			repo: "ha-fleet/site-sim1",
+			slug: "sim1",
+			github: "ExampleOwner/site-sim1",
+			last_update: "2026-12-24T08:00:00Z",
+			last_error: "",
+			export_at: "2026-12-24T02:00:00Z",
+		};
+		setMirror(JSON.stringify([sim1]));
+		const w = worker();
+		await w.init();
+		const stored = async () =>
+			(await t.db.select().from(repoStatus)).map((r) => [
+				r.repo,
+				r.mirrorOkAt?.toISOString(),
+				r.exportAt?.toISOString(),
+			]);
+		const first = [
+			[
+				"ha-fleet/site-sim1",
+				"2026-12-24T08:00:00.000Z",
+				"2026-12-24T02:00:00.000Z",
+			],
+		];
+		expect(await stored()).toEqual(first);
+		setMirror("not json");
+		await w.readRepos();
+		await worker({ FAKE_FAIL: "mirror" }).readRepos();
+		expect(await stored()).toEqual(first);
+		// One element in the wrong shape is dropped and prunes nothing.
+		setMirror(JSON.stringify([{ repo: "<b>" }]));
+		await w.readRepos();
+		expect(await stored()).toEqual(first);
+		setMirror("[]");
+		await w.readRepos();
+		expect(await stored()).toEqual([]);
+	});
+
+	test("mirror.alert-broken: on its interval the loop reads the GitHub copies again", async () => {
+		const w = worker({}, 100);
+		await w.start();
+		await Bun.sleep(450);
+		await w.stop();
+		const reads = calls().filter(
+			(c) => c === "fleet mirror --all --check --json",
+		);
+		expect(reads.length).toBeGreaterThanOrEqual(3);
+	}, 10_000);
+
 	test("on its interval the loop also re-reads the domain list", async () => {
 		const w = worker({}, 100);
 		await w.start();
@@ -608,6 +668,7 @@ describe.skipIf(!adminUrl)("the worker's checkout and Vault token", () => {
 		expect(calls()).toEqual([
 			"fleet domain list --json",
 			"fleet status --json",
+			"fleet mirror --all --check --json",
 			"sync",
 			"fleet run site-1",
 			"fleet status --json",
@@ -649,7 +710,7 @@ describe.skipIf(!adminUrl)("the worker's checkout and Vault token", () => {
 		await queue("run", "site-1");
 		await w.processNext();
 		const used = readFileSync(join(dir, "tokens"), "utf8").trim().split("\n");
-		expect(used).toEqual(["hvs.t1", "hvs.t2", "hvs.t3", "hvs.t4"]);
+		expect(used).toEqual(["hvs.t1", "hvs.t2", "hvs.t3", "hvs.t4", "hvs.t5"]);
 		expect(revoked).toEqual(used);
 	});
 

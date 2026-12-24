@@ -1,4 +1,4 @@
-/** The backup gauges and the golden backup read, against a real Postgres (TEST_DATABASE_URL). */
+/** The backup, mirror and export gauges and the golden backup read, against a real Postgres (TEST_DATABASE_URL). */
 import {
 	afterAll,
 	beforeAll,
@@ -11,7 +11,12 @@ import { eq } from "drizzle-orm";
 import { Registry } from "prom-client";
 
 import type { SiteStatus } from "#/lib/fleet";
-import { backupStatus, boxEvents, siteStatus } from "#/server/db/schema.server";
+import {
+	backupStatus,
+	boxEvents,
+	repoStatus,
+	siteStatus,
+} from "#/server/db/schema.server";
 import { adminUrl, testDb } from "#/test/db";
 import { goldenStatus } from "./backups.server";
 import { registerBackupMetrics } from "./metrics.server";
@@ -28,6 +33,7 @@ beforeEach(async () => {
 	await t.db.delete(backupStatus);
 	await t.db.delete(siteStatus);
 	await t.db.delete(boxEvents);
+	await t.db.delete(repoStatus);
 });
 
 const READ = new Date("2026-12-12T12:00:00Z");
@@ -132,6 +138,9 @@ describe.skipIf(!adminUrl)("the backup metrics", () => {
 			`ha_fleet_site_backup_newest_seconds{site="sim1"} ${unix("2026-12-12T00:00:00Z")}`,
 			`ha_fleet_site_backup_newest_seconds{site="site-2"} ${unix("2026-12-11T08:00:00Z")}`,
 			`ha_fleet_site_backup_newest_seconds{site="site-3"} ${unix("2026-12-09T00:00:00Z")}`,
+			`ha_fleet_site_config_export_seconds{site="sim1"} ${unix("2026-11-01T08:00:00Z")}`,
+			`ha_fleet_site_config_export_seconds{site="site-2"} ${unix("2026-12-11T08:00:00Z")}`,
+			`ha_fleet_site_config_export_seconds{site="site-3"} ${unix("2026-12-09T00:00:00Z")}`,
 		]);
 	});
 
@@ -154,6 +163,82 @@ describe.skipIf(!adminUrl)("the backup metrics", () => {
 		]);
 		expect(series(await scrape())).toEqual([
 			`ha_fleet_site_backup_newest_seconds{site="sim1"} ${unix("2026-12-12T09:00:00Z")}`,
+			`ha_fleet_site_config_export_seconds{site="sim1"} ${unix("2026-12-12T09:00:00Z")}`,
+		]);
+	});
+
+	test("mirror.alert-broken: each repo's last good push to GitHub, 0 with no copy or no good push yet", async () => {
+		await t.db.insert(repoStatus).values([
+			{
+				repo: "ha-fleet/fleet",
+				github: "ExampleOwner/fleet",
+				mirrorOkAt: new Date("2026-12-24T08:00:00Z"),
+				readAt: READ,
+			},
+			// A copy whose pushes have failed from the start.
+			{
+				repo: "ha-fleet/site-sim1",
+				slug: "sim1",
+				github: "ExampleOwner/site-sim1",
+				lastError: "remote: Invalid username or token.",
+				readAt: READ,
+			},
+			// No copy.
+			{ repo: "viktor/fleet-boot", readAt: READ },
+		]);
+		expect(series(await scrape())).toEqual([
+			`ha_fleet_repo_mirror_ok_seconds{repo="ha-fleet/fleet"} ${unix("2026-12-24T08:00:00Z")}`,
+			`ha_fleet_repo_mirror_ok_seconds{repo="ha-fleet/site-sim1"} 0`,
+			`ha_fleet_repo_mirror_ok_seconds{repo="viktor/fleet-boot"} 0`,
+		]);
+	});
+
+	test("config.alert-stale: each provisioned Site's newest export, or its provisioning with none", async () => {
+		for (const slug of ["sim1", "sim2", "sim3"])
+			await t.db.insert(siteStatus).values({
+				slug,
+				payload: site(slug),
+				changedAt: READ,
+				polledAt: READ,
+				haSeenAt: new Date("2026-12-01T00:00:00Z"),
+			});
+		// sim3 is not provisioned yet: no series.
+		await t.db
+			.update(siteStatus)
+			.set({ haSeenAt: null })
+			.where(eq(siteStatus.slug, "sim3"));
+		await t.db.insert(boxEvents).values({
+			slug: "sim2",
+			at: new Date("2026-12-20T08:00:00Z"),
+			kind: "provisioned",
+			message: "Home Assistant is provisioned.",
+			clockSet: true,
+			fields: {},
+			receivedAt: READ,
+		});
+		await t.db.insert(repoStatus).values([
+			{
+				repo: "ha-fleet/site-sim1",
+				slug: "sim1",
+				exportAt: new Date("2026-12-24T02:00:00Z"),
+				readAt: READ,
+			},
+			// sim2's repo has no export yet: its provisioning stands in.
+			{ repo: "ha-fleet/site-sim2", slug: "sim2", readAt: READ },
+			// A repo of a Site no longer in the fleet: no export series.
+			{
+				repo: "ha-fleet/site-gone",
+				slug: "gone",
+				exportAt: new Date("2026-12-01T02:00:00Z"),
+				readAt: READ,
+			},
+		]);
+		const exports = series(await scrape()).filter((line) =>
+			line.startsWith("ha_fleet_site_config_export_seconds"),
+		);
+		expect(exports).toEqual([
+			`ha_fleet_site_config_export_seconds{site="sim1"} ${unix("2026-12-24T02:00:00Z")}`,
+			`ha_fleet_site_config_export_seconds{site="sim2"} ${unix("2026-12-20T08:00:00Z")}`,
 		]);
 	});
 });

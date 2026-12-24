@@ -6,7 +6,12 @@
  * - ha_fleet_site_backup_newest_seconds{site}: each Site's newest backup,
  *   or when it was provisioned while it has none, or when a poll first saw
  *   its Home Assistant when no provisioning is on record (backup.alert-stale);
- * - ha_fleet_backup_status_read_seconds: when the worker last read the store.
+ * - ha_fleet_backup_status_read_seconds: when the worker last read the store;
+ * - ha_fleet_repo_mirror_ok_seconds{repo}: each fleet repo's last good push to
+ *   its GitHub copy, 0 with no copy or none yet (mirror.alert-broken);
+ * - ha_fleet_site_config_export_seconds{site}: each Site's newest config
+ *   export, with the same stand-ins as its backup when it has none
+ *   (config.alert-stale).
  * A series is absent until there is a value; a failed read leaves them all
  * empty, and the scrape still answers.
  */
@@ -42,7 +47,7 @@ class OptionalGauge extends Gauge {
 
 export function registerBackupMetrics(registry: Registry, db: () => Db): void {
 	const log = getLogger("ha-fleet.metrics");
-	// The registry asks the four gauges at once: they share one read.
+	// The registry asks the gauges at once: they share one read.
 	let pending: Promise<BackupNumbers | null> | null = null;
 	function numbers(): Promise<BackupNumbers | null> {
 		pending ??= backupNumbers(db())
@@ -86,6 +91,31 @@ export function registerBackupMetrics(registry: Registry, db: () => Db): void {
 			this.reset();
 			for (const site of (await numbers())?.sites ?? [])
 				this.set({ site: site.slug }, seconds(site.newest));
+		},
+	});
+	new Gauge({
+		name: "ha_fleet_repo_mirror_ok_seconds",
+		help: "Unix time of a fleet repo's last push to its GitHub copy with no error; 0 when it has no copy or none yet.",
+		labelNames: ["repo"],
+		registers: [registry],
+		async collect() {
+			this.reset();
+			for (const repo of (await numbers())?.repos ?? [])
+				this.set(
+					{ repo: repo.repo },
+					repo.mirrorOkAt === null ? 0 : seconds(repo.mirrorOkAt),
+				);
+		},
+	});
+	new Gauge({
+		name: "ha_fleet_site_config_export_seconds",
+		help: "Unix time of a Site's newest config export in its repo; with none, of its provisioning, or of the first poll that saw its Home Assistant.",
+		labelNames: ["site"],
+		registers: [registry],
+		async collect() {
+			this.reset();
+			for (const site of (await numbers())?.exports ?? [])
+				this.set({ site: site.slug }, seconds(site.exported));
 		},
 	});
 }

@@ -21,6 +21,11 @@
  * the status poll every 10 minutes (store.ts), but not after a Request: it
  * prunes old backups and stores sizes, newest backups and the golden backup
  * in backup_status.
+ *
+ * At start and every 10 minutes, but not after a Request (each read makes
+ * several Forgejo calls per repo), it reads `homelab fleet mirror --all
+ * --check --json` into repo_status (repos.ts): each fleet repo's GitHub
+ * copy, its last good push and, for a Site repo, its newest config export.
  */
 import { getLogger, type Logger } from "@viktorbarzin/log";
 
@@ -32,6 +37,11 @@ import { renameRefusal } from "#/server/rename.server";
 import { domainListInvocation, invocationFor, statusInvocation } from "./argv";
 import { type CliResult, runCli } from "./cli";
 import { claimNext, failOrphans, finishRequest } from "./queue";
+import {
+	mirrorCheckInvocation,
+	parseMirrorCheckOutput,
+	storeRepos,
+} from "./repos";
 import { postSlack, type SlackDeps, statusMessage } from "./slack";
 import {
 	historyCursors,
@@ -206,6 +216,29 @@ export function createWorker(config: WorkerConfig) {
 		await storeDomainList(config.db, parsed.list, new Date());
 	}
 
+	/** Read the GitHub copies and exports; a failure keeps repo_status as it is. */
+	async function readRepos(): Promise<void> {
+		const result = await cli(
+			mirrorCheckInvocation(config.bin),
+			STATUS_TIMEOUT_MS,
+		);
+		const parsed =
+			result.code === 0 ? parseMirrorCheckOutput(result.stdout) : null;
+		if (!parsed?.ok) {
+			log.warning("mirror check failed", {
+				code: result.code,
+				output: result.output.slice(-2000),
+				...(parsed ? { reason: parsed.reason } : {}),
+			});
+			return;
+		}
+		if (parsed.rejected > 0)
+			log.warning("mirror check: elements in the wrong shape were dropped", {
+				rejected: parsed.rejected,
+			});
+		await storeRepos(config.db, parsed.repos, clock(), parsed.rejected === 0);
+	}
+
 	/** Run the Request's command; false when it never started. */
 	async function execute(
 		row: RequestRow,
@@ -318,6 +351,7 @@ export function createWorker(config: WorkerConfig) {
 				// The CLI is a second writer: re-read what it may have changed.
 				await guarded("domain list", refreshDomains);
 				await guarded("store poll", readStore);
+				await guarded("repo poll", readRepos);
 			}
 			if (stopping) break;
 			const worked = await guarded("request", processNext);
@@ -331,7 +365,8 @@ export function createWorker(config: WorkerConfig) {
 		pollStatus,
 		refreshDomains,
 		readStore,
-		/** The start-up steps: fail orphans, cache the domain list, poll status, read the store. */
+		readRepos,
+		/** The start-up steps: fail orphans, cache the domain list, poll status, read the store and the repos. */
 		async init(): Promise<void> {
 			const orphans = await failOrphans(config.db);
 			if (orphans > 0)
@@ -342,6 +377,7 @@ export function createWorker(config: WorkerConfig) {
 			await guarded("domain list", refreshDomains);
 			await guarded("status poll", pollStatus);
 			await guarded("store poll", readStore);
+			await guarded("repo poll", readRepos);
 		},
 		/** init, then the loop in the background until stop(). */
 		async start(): Promise<void> {

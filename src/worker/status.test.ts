@@ -19,6 +19,7 @@ import {
 	boxEvents,
 	domainList,
 	plannedSites,
+	repoStatus,
 	requests,
 	reveals,
 	sitePhotos,
@@ -199,6 +200,7 @@ beforeEach(async () => {
 	await t.db.delete(reveals);
 	await t.db.delete(sitePhotos);
 	await t.db.delete(backupStatus);
+	await t.db.delete(repoStatus);
 });
 
 describe.skipIf(!adminUrl)("storeStatus", () => {
@@ -617,6 +619,18 @@ describe.skipIf(!adminUrl)("storeStatus after a rename", () => {
 		await t.db
 			.insert(backupStatus)
 			.values({ slug: "site-a", bytes: 7, readAt: t0 });
+		const lastPush = new Date("2026-12-09T08:00:00Z");
+		await t.db.insert(repoStatus).values([
+			{
+				repo: "ha-fleet/site-site-a",
+				slug: "site-a",
+				github: "ExampleOwner/site-site-a",
+				mirrorOkAt: lastPush,
+				readAt: t0,
+			},
+			// A row left by an earlier Site of the new slug gives way.
+			{ repo: "ha-fleet/site-site-b", slug: "site-b", readAt: t0 },
+		]);
 		await rename("site-a", "site-b");
 		// The Box answers under its new slug with one event already stored and one new.
 		await storeStatus(
@@ -646,6 +660,12 @@ describe.skipIf(!adminUrl)("storeStatus after a rename", () => {
 		// The backup row follows until the next store read rewrites it.
 		const backups = await t.db.select().from(backupStatus);
 		expect(backups.map((b) => [b.slug, b.bytes])).toEqual([["site-b", 7]]);
+		// mirror.on-rename: the repo row follows under the renamed repo, with
+		// its last good push, so the mirror alert's timer does not restart.
+		const repos = await t.db.select().from(repoStatus);
+		expect(repos.map((r) => [r.repo, r.slug, r.mirrorOkAt])).toEqual([
+			["ha-fleet/site-site-b", "site-b", lastPush],
+		]);
 	});
 
 	test("rename.history: the move is idempotent and runs once per rename", async () => {

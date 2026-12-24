@@ -56,7 +56,8 @@ table says what each path holds and which role reads it.
 
 - This repo, `ha-fleet/fleet` and infra are public. Client facts (names,
   domains, addresses, service tags, credentials) go only to
-  `homelab memory`, Vault and the private `ha-fleet/site-<slug>` repos.
+  `homelab memory`, Vault and the private `ha-fleet/site-<slug>` repos
+  and their private GitHub copies.
 - Words follow the fleet glossary, `GLOSSARY.md` in `ha-fleet/fleet`. It is
   separate from infra's, where a Site is Sofia or London.
 - The install template has two copies: `install/user-data.tmpl` in

@@ -136,6 +136,28 @@ neither, the first status poll whose Run named a Home Assistant version
 (`site_status.ha_seen_at`), so a Box provisioned before the store, or over
 90 days ago, still has a series. A series with no value is absent.
 
+At start and every 10 minutes, but not after a Request, the worker runs
+`homelab fleet mirror --all --check --json` with no shell
+(`src/worker/repos.ts`). The CLI only reads: for each fleet repo
+(`ha-fleet/fleet`, `viktor/fleet-boot` and every Site repo) its private
+GitHub copy, Forgejo's last push to it and that push's error, and for a
+Site repo the newest commit that touched `last-export`, the nightly config
+export's stamp. The worker writes `repo_status`, one row per repo:
+`mirror_ok_at` is the newest push with no error. Forgejo moves its push time
+on a failed push too, so after a failed push the row keeps the time from
+the read before; a repo with no GitHub copy has none. A repo the CLI could
+not read at all keeps its copy, last good push and export from the read
+before. A read with an element in the wrong shape stores the rest and
+deletes nothing; a complete read deletes the rows of repos the CLI no
+longer lists. A failed read writes nothing. A rename moves the Site's row
+to `ha-fleet/site-<new slug>` with its last good push. `/metrics` serves
+from it `ha_fleet_repo_mirror_ok_seconds{repo}`, the last good push for each
+row, 0 when the repo has no GitHub copy or no good push yet, and
+`ha_fleet_site_config_export_seconds{site}`, each Site's newest export,
+with the same stand-ins as `ha_fleet_site_backup_newest_seconds` when it
+has none. The alerts on them, `HAFleetRepoMirrorBroken` and
+`HAFleetConfigExportStale`, are in infra `stacks/monitoring`.
+
 ## Site photos
 
 Each Site slug has at most one photo, to tell the Sites apart. The page

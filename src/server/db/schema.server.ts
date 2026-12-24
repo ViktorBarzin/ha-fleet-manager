@@ -11,7 +11,8 @@
  * --json` and `homelab fleet domain list --json`, and `box_events`, the
  * Boxes' history from the same poll; a status poll deletes the plan of
  * every Site it returns. It also owns `backup_status`, what it read in the
- * fleet backup store.
+ * fleet backup store, and `repo_status`, each fleet repo's GitHub copy and
+ * config export as `homelab fleet mirror --all --check --json` printed them.
  */
 import { sql } from "drizzle-orm";
 import {
@@ -229,6 +230,27 @@ export const backupStatus = pgTable("backup_status", {
 	quotaBytes: bigint("quota_bytes", { mode: "number" }),
 	/** Only for `_golden`; null when no golden backup is saved. */
 	golden: jsonb<GoldenInfo | null>("golden"),
+	readAt: at("read_at").notNull(),
+});
+
+/**
+ * Each fleet repo on Forgejo with its GitHub copy and, for a Site repo, its
+ * newest config export, as the worker last read them
+ * (`homelab fleet mirror --all --check --json`). The web app only reads it.
+ */
+export const repoStatus = pgTable("repo_status", {
+	/** `<owner>/<name>` on Forgejo. */
+	repo: text("repo").primaryKey(),
+	/** The Site, for a Site repo. */
+	slug: text("slug"),
+	/** The GitHub copy's `owner/name`; null when there is none. */
+	github: text("github"),
+	/** The last push to GitHub with no error; kept from the row before when the newest failed. */
+	mirrorOkAt: at("mirror_ok_at"),
+	/** Forgejo's error of the newest push to GitHub; null when it succeeded. */
+	lastError: text("last_error"),
+	/** Site repos only: the newest commit that touched `last-export`. */
+	exportAt: at("export_at"),
 	readAt: at("read_at").notNull(),
 });
 

@@ -41,6 +41,7 @@ import {
 	boxEvents,
 	domainList,
 	plannedSites,
+	repoStatus,
 	requests,
 	reveals,
 	sitePhotos,
@@ -49,6 +50,7 @@ import {
 import type { Db } from "#/server/db.server";
 import { renameRecords } from "#/server/rename.server";
 import { invalidate } from "./notify";
+import { siteRepo } from "./repos";
 import { offlineStep, statusChanges } from "./slack";
 
 /** How long the Box history is kept. */
@@ -152,7 +154,8 @@ function reachesPolled(
  * Every row of the Site under `from` moves to `to` (rename.history). Where
  * a key would collide the old slug's row wins: its status row keeps the
  * history cursor, and its plan and photo replace any the new slug has, such
- * as the photo a removed Site of that slug left. A box event the new slug
+ * as the photo a removed Site of that slug left; its repo_status row moves
+ * to the renamed repo. A box event the new slug
  * already has is kept once. A rename Request that moves gets `args.from`,
  * so the old slug's page still finds it; a queued or running rename keeps
  * its slug, since its pair is what it runs. True when a row moved.
@@ -215,6 +218,16 @@ async function moveSite(tx: Tx, from: string, to: string): Promise<boolean> {
 		await tx.update(table).set({ slug: to }).where(eq(table.slug, from));
 		moved = true;
 	}
+	// The Site's repo is renamed with it; its row keeps the last good push
+	// to GitHub, so the mirror alert's timer does not restart. The next
+	// mirror read rewrites it.
+	await tx
+		.delete(repoStatus)
+		.where(or(eq(repoStatus.slug, to), eq(repoStatus.repo, siteRepo(to))));
+	await tx
+		.update(repoStatus)
+		.set({ slug: to, repo: siteRepo(to) })
+		.where(eq(repoStatus.slug, from));
 	return moved;
 }
 
