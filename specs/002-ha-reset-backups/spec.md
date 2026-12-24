@@ -6,6 +6,8 @@
 
 **Status**: Draft
 
+**Changed**: 2026-12-24, off-site copies and alerts that reach a person (User Stories 6 and 7), after the Site's backups were refused for three nights and no one heard.
+
 **Input**: User description: "If Home Assistant is not working or is marked for reinstall, we can completely wipe it. We configure a base Home Assistant image that we ship to users. Users make configurations and do whatever they want, and if they mess up, they can always go back to the original version by resetting. Then, from the backups, we can revive a specific version. Configuration is backed up to our repository; data backups for metrics and such go to our server, 10 GB for all Sites to start, with an alert when we get close."
 
 ## User Scenarios & Testing *(mandatory)*
@@ -95,9 +97,44 @@ Every night the Box copies Home Assistant's configuration into the Site's privat
 **Acceptance Scenarios**:
 
 1. **Given** a provisioned Box whose configuration changed since the last export, **When** the night passes, **Then** the Site's repo has one new commit with the changes.
-2. **Given** no change since the last export, **When** the night passes, **Then** no commit is made.
+2. **Given** no change since the last export, **When** the night passes, **Then** the Site's repo still has one new commit, which records only when the export ran.
 3. **Given** an export, **When** a Fleet admin reads the repo, **Then** it holds the configuration files and Home Assistant's UI-made configuration, and no database, logs, backups or Home Assistant login tokens.
 4. **Given** an export that fails, **When** a Fleet admin opens the Box page, **Then** its history shows the failure and why.
+
+---
+
+### User Story 6 - Every config also lives outside our infra (Priority: P2)
+
+Each fleet repo has a private copy on GitHub that follows every commit, so the Site's config history, the playbook and the boot server's code survive a loss of Forgejo or of the whole homelab.
+
+**Why this priority**: Every copy of the fleet's config was inside the homelab. Full backups stay there, since they are too large for git.
+
+**Independent Test**: Add a Site, then see a private GitHub repo with the same name that holds the Site repo's commits, and see the next night's export arrive on GitHub.
+
+**Acceptance Scenarios**:
+
+1. **Given** a Site being added, **When** the add completes, **Then** a private GitHub repo with the Site repo's name exists and receives every new commit of the Site repo.
+2. **Given** GitHub refuses or does not answer while a Site is added, **When** the add completes, **Then** the Site is added, the Request shows that the mirror is missing, and `homelab fleet mirror <slug>` later makes it.
+3. **Given** the fleet's repos as they are today, **When** a Fleet admin runs `homelab fleet mirror --all`, **Then** the playbook repo, the boot server repo and every Site repo have a private GitHub copy, and a second run changes nothing.
+4. **Given** a renamed Site, **When** the rename completes, **Then** its GitHub copy carries the new name and keeps receiving commits.
+5. **Given** a removed Site, **When** the remove completes, **Then** its GitHub copy is archived and kept.
+
+---
+
+### User Story 7 - A backup problem reaches a person (Priority: P1)
+
+When a Site's backup, config export or mirror stops working, a Fleet admin hears of it on Slack, the same day for a refused upload and within two days for the rest.
+
+**Why this priority**: From 22 to 24 December 2026 the store refused every backup upload of a Site. The stale-backup alert fired on 21 December, but no one received it, so the Site had no backup for 11 days.
+
+**Independent Test**: Make the store refuse one upload from a test Box and see a Slack message within an hour; stop a test Box's export for two nights and see a message that names the Site.
+
+**Acceptance Scenarios**:
+
+1. **Given** the store refuses a backup upload, **When** an hour passes, **Then** Viktor has a Slack message that says a backup upload was refused and how to find the Site.
+2. **Given** a Site whose newest config commit is more than 48 hours old, **When** the alert is evaluated, **Then** Viktor has a Slack message that names the Site.
+3. **Given** a fleet repo with no GitHub copy, or whose last push to GitHub failed, for 24 hours, **When** the alert is evaluated, **Then** Viktor has a Slack message that names the repo.
+4. **Given** any HA fleet alert fires, **When** it fires, **Then** it reaches Viktor on Slack.
 
 ---
 
@@ -112,6 +149,9 @@ Every night the Box copies Home Assistant's configuration into the Site's privat
 - A Box provisioned before this feature, such as ha1, is never provisioned again while its mark exists, so nobody sets its backups up automatically. A Fleet admin sets them up by hand in its Home Assistant from the values the fleet manager shows, or Resets the Box.
 - A Site's `configuration.yaml` loads packages some other way than the fleet expects, or the Reset script does not load: provisioning leaves the Reset button out, records why in its steps and completes. The fleet manager Reset still works.
 - A person removes the Reset button or the backup location from their Home Assistant: it stays removed. The fleet manager Reset still works, and the stale-backup alert fires.
+- The fleet's GitHub token is revoked or GitHub is down: Forgejo keeps every commit, the mirror alert fires after 24 hours, and pushes resume once the token works again, carrying the commits made meanwhile.
+- A Box is off for days: its export stops and the export alert names the Site; the offline Slack message has already said why.
+- A security filter in front of the store refuses uploads but lets small requests through: Home Assistant shows "Access denied", and the refused-upload alert fires within the hour.
 
 ## Requirements *(mandatory)*
 
@@ -148,10 +188,21 @@ Every night the Box copies Home Assistant's configuration into the Site's privat
 - **golden.no-shared-logins**: No login, session or token that exists in the golden Home Assistant MUST keep working on a provisioned Box.
 - **golden.never-open**: While provisioning restores the golden backup, the Box's Home Assistant MUST NOT be open to onboarding by anyone, and a failed restore MUST leave it provisioned from a fresh Home Assistant.
 - **golden.existing-unchanged**: Uploading a golden backup MUST NOT change Boxes already provisioned.
-- **config.nightly-export**: A provisioned Box MUST export Home Assistant's configuration to the Site's private repo every night, as one commit when something changed and none otherwise.
+- **config.nightly-commit**: A provisioned Box MUST export Home Assistant's configuration to the Site's private repo every night as one commit. The commit MUST record when the export ran, so a night with no other change still makes a commit.
 - **config.leaves-out**: The export MUST leave out the database, logs, backups, Home Assistant's login tokens and login store, 2FA secrets, the Site's backup key, `secrets.yaml`, which holds the reset token, and the marketplace's cache of every repository it lists, which changes on its own.
 - **config.read-only**: The export MUST only read Home Assistant and MUST work while the Box is marked provisioned.
 - **config.failure-shown**: A failed export MUST show in the Box's history with its reason.
+- **config.alert-stale**: An alert MUST fire for a Site whose newest commit in its repo is more than 48 hours old, and MUST name the Site.
+- **mirror.fleet-repos**: The playbook repo, the boot server repo and every Site repo MUST each have a copy on GitHub that receives every new commit.
+- **mirror.private**: Every GitHub copy MUST be private, on Viktor's GitHub account, with the same name as its source repo.
+- **mirror.on-add**: Adding a Site MUST make its repo's GitHub copy. If that fails, the Site MUST still be added and the Request MUST show that the copy is missing.
+- **mirror.repair**: `homelab fleet mirror <slug>` and `homelab fleet mirror --all` MUST make any missing copy and fix a broken one, and MUST change nothing when every copy is in place.
+- **mirror.on-rename**: Renaming a Site MUST rename its GitHub copy and keep it receiving commits.
+- **mirror.kept-on-remove**: Removing a Site MUST archive its GitHub copy and keep it.
+- **mirror.own-token**: The fleet MUST reach GitHub with its own token, used for nothing else, kept in Vault and never in a command line.
+- **mirror.alert-broken**: An alert MUST fire for a fleet repo that has had no GitHub copy, or whose last push to GitHub failed, for 24 hours, and MUST name the repo.
+- **backup.alert-upload-refused**: An alert MUST fire within an hour when the store refuses a Site's backup upload, and MUST say how to find the Site.
+- **alert.reaches-viktor**: Every HA fleet alert MUST reach Viktor on Slack.
 - **provision.site-time-zone**: Provisioning MUST set Home Assistant's time zone to the Site's time zone, so the weekly backup runs at 02:00 site time.
 - **provision.no-touch-after**: While a Box is marked provisioned, no Run MUST contact Home Assistant; a Reset and the nightly export are the only actions that reach it.
 
@@ -161,7 +212,8 @@ Every night the Box copies Home Assistant's configuration into the Site's privat
 - **Site backup**: a full, encrypted Home Assistant backup of one Site in the backup store; weekly or pre-Reset.
 - **Backup store**: the fleet's one store on our server for every Site's backups; 10 GiB for all Sites together; one login per Site.
 - **Reset**: a Request to wipe a Box's Home Assistant and provision it again; asked from the fleet manager or from inside Home Assistant; has steps and a result.
-- **Config export**: the nightly copy of a Site's Home Assistant configuration in the Site's private repo.
+- **Config export**: the nightly copy of a Site's Home Assistant configuration in the Site's private repo, one commit a night.
+- **GitHub copy**: a private GitHub repo that Forgejo pushes every commit of one fleet repo to; archived, not deleted, when its Site is removed.
 - **Reset token**: a per-Site secret that lets the Site's Home Assistant ask its Box for a Reset.
 
 ## Success Criteria *(mandatory)*
@@ -172,15 +224,21 @@ Every night the Box copies Home Assistant's configuration into the Site's privat
 - **outcome.restore-without-us**: A person restores last week's backup from Home Assistant's own Backups page with no Fleet admin help.
 - **outcome.backup-every-week**: Every provisioned Site has a backup in the store that is at most 8 days old on at least 29 of every 30 days.
 - **outcome.warned-before-full**: The fleet is warned at least once before the store refuses a backup for lack of space.
+- **outcome.config-off-site**: Every provisioned Site's config, at most 2 days old, is on GitHub on at least 29 of every 30 days.
+- **outcome.refusal-heard-same-day**: A refused backup upload reaches Viktor within 1 hour.
 - **outcome.mistaken-reset-undone**: A Reset pressed by mistake on a working Home Assistant can be undone by restoring its pre-Reset backup.
 
 ## Assumptions
 
-- The thresholds are defaults chosen here: alert at 80% of the store, stale after 8 days, wait 15 minutes for a pre-Reset backup.
+- The thresholds are defaults chosen here: alert at 80% of the store, stale after 8 days, wait 15 minutes for a pre-Reset backup; export stale after 48 hours and mirror broken after 24 hours (Viktor, 2026-12-24).
 - Each Site's store login is derived from one fleet secret and the Site, so the store keeps nothing per Site (Viktor, 2026-12-12). A quota per Site, when needed, means one store per Site.
 - Any Home Assistant user can start a Reset through Home Assistant's API, because Home Assistant has no per-user permission on actions; Viktor accepted this. The fleet manager Reset needs a Fleet admin.
 - The golden Home Assistant's owner has no 2FA, and the golden backup holds no logins to a person's own accounts, since every Box gets them.
 - Integration credentials that a client typed into Home Assistant land in the Site's private repo with the config export; Viktor accepted this.
+- The GitHub copies hold what the Site repos hold, client integration logins, coordinates and people's names included; Viktor accepted private GitHub repos for this on 2026-12-24.
+- The fleet's GitHub token has no expiry (Viktor, 2026-12-24); the mirror alert catches a revoked token.
+- Full backups are not copied to GitHub: one is about 97 MB and GitHub refuses files over 100 MB. They stay in the store and the homelab's own backup copies.
+- The refused-upload alert covers the whole fleet: the store's request counts carry no Site name, and the security filter's log names the Site's address.
 - The config export is for history and diffs. No restore from git is built; restores go through Site backups.
 - Boxes provisioned before this feature keep their mark, so a Fleet admin sets their backups up by hand or Resets them, following the rule that nothing touches a provisioned Home Assistant.
 - Out of scope: a quota per Site, restoring from git, Home Assistant OS and Core upgrades.

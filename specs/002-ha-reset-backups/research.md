@@ -129,3 +129,40 @@ Facts marked "source" were read in the Home Assistant 2026.12.2 code installed o
   6. The fleet manager's `/base` page reads `golden/current.json` through the worker's status poll and shows sha256, size, made, saved and by whom.
 - **Rationale**: No secrets in the app database, no Cloudflare upload limit, and no new table written by the web app. The constitution stays as it is.
 - **Note**: `current.json` holds the golden key and owner login, readable with any Site login. They open only the golden backup, which every Box restores anyway, and R4 renames the owner and revokes its tokens on every Box.
+
+## R13. The export commits every night (2026-12-24)
+
+- **Decision**: `fleet-config-export` writes the UTC time of the run to `last-export` at the repo root, outside `ha-config/`, before it stages, so every night makes one commit (`config.nightly-commit`). The worker reads the newest commit that touched `last-export` (Forgejo `GET /repos/ha-fleet/site-<slug>/commits?path=last-export&limit=1`), so commits from `stacks/ha-fleet` to `site.yml` do not count as an export.
+- **Rationale**: The export committed only on a change, so a quiet night and a dead export looked the same. On 21 December 2026 no export arrived (the Site's address was banned by CrowdSec) and nothing noticed.
+- **Alternatives considered**: A success Box event: it travels by `fleet-report`, the path that the same ban cut. Reading the Box's own state over SSH: offline Boxes then look stale for a second reason, and it adds a CLI field for one value.
+
+## R14. Mirrors: Forgejo push mirrors made by the CLI (2026-12-24)
+
+- **Decision**: `homelab fleet mirror <slug>|--all` does, for each repo, in order and safe to rerun:
+  1. GitHub `GET /repos/ViktorBarzin/<name>`; if missing, `POST /user/repos` with `private: true`; if public, `PATCH` it to private (`mirror.private`).
+  2. Forgejo `GET /repos/<owner>/<name>/push_mirrors`; if none has `remote_address` `https://github.com/ViktorBarzin/<name>.git`, `POST` one with `remote_username` ViktorBarzin, the token as `remote_password`, `interval` `8h0m0s` and `sync_on_commit` true, as infra `scripts/offinfra-onboard:134-144` does.
+  3. `POST .../push_mirrors-sync`.
+  `--all` covers `ha-fleet/fleet`, `viktor/fleet-boot` and every Site repo in `_sites`. `--check` only reads and prints, per repo, the GitHub copy, `last_update` and `last_error`, plus the newest `last-export` commit for Site repos.
+- **Rationale**: Neither Forgejo provider in infra (svalabs/forgejo 1.7.x, go-gitea/gitea 0.8.1) has a push-mirror resource. The CLI already owns every fleet change and runs on the devvm and in the worker. GitHub `POST /user/repos` takes a fine-grained token with Administration and Repository creation write; Forgejo pushes with Contents write.
+- **Alternatives considered**: a worker loop and an infra CI cron (Viktor chose the CLI step on 2026-12-24); a restapi Terraform provider in `stacks/ha-fleet`, which would put the GitHub token into that stack's state.
+
+## R15. Where the token lives and who reaches fleet-boot (2026-12-24)
+
+- **Decision**: The fleet's fine-grained token (All repositories; Administration, Repository creation and Contents write; no expiry, Viktor's choice) is Vault `secret/ha-fleet/_github` `token`. The fleet's Vault role already reads `secret/ha-fleet/*`, so the worker needs no policy change. `stacks/forgejo-acl` adds `forgejo_collaborator` ha-fleet-bot, permission admin, on `viktor/fleet-boot` only.
+- **Rationale**: Fleet-wide keys start with `_` under `secret/ha-fleet/`. Forgejo answers `user should be an owner or a collaborator with admin write of a repository` to a non-admin reading push mirrors (checked 2026-12-24). The bot's token already has `write:repository`.
+- **Alternatives considered**: Viktor's main token (`secret/viktor#github_pat`), shared by 62 mirrors, would sit in the worker. Moving fleet-boot into the org changes Cloud's build source.
+
+## R16. Rename and remove (2026-12-24)
+
+- **Decision**: `fleet rename` gains steps after the Forgejo repo rename: GitHub `PATCH /repos/ViktorBarzin/<old>` `name: <new>` (skipped when `<new>` exists), then delete the push mirror whose address names `<old>` and run the mirror step for `<new>`. `fleet remove` first `PATCH`es the GitHub copy to `archived: true`, then destroys the Forgejo repo as today. A GitHub failure in either is a warning; the verb goes on.
+- **Rationale**: GitHub redirects a renamed repo, but a push mirror that names the old address breaks once a new repo takes that name. Archiving keeps the last config of a removed Site (`mirror.kept-on-remove`).
+
+## R17. Alerts that reach a person (2026-12-24)
+
+- **Decision**: Three rules join group "HA fleet manager" in infra `stacks/monitoring` `prometheus_chart_values.tpl`, all `severity: warning`:
+  - `HAFleetBackupUploadRefused`: `sum(increase(traefik_router_requests_total{router=~"ha-fleet-backups-.*-sites@kubernetes",method="PUT",code!~"2.."}[1h])) >= 1`, no `for`.
+  - `HAFleetConfigExportStale`: `time() - max by (site) (ha_fleet_site_config_export_seconds) > 48*3600` for 30 m.
+  - `HAFleetRepoMirrorBroken`: `time() - max by (repo) (ha_fleet_repo_mirror_ok_seconds) > 24*3600` for 30 m.
+  Viktor's notify settings get `groups: {"HA fleet manager": [slack]}`, set on the notify page, so every rule in the group, old and new, reaches him (`alert.reaches-viktor`).
+- **Rationale**: Traefik's counter has method and code per router; over 22 to 24 December it showed the refused PUTs as 403 and no other PUT failure. A whole-group setting covers rules added later. The notify adapter's `#alerts` fallback covers only critical and security alerts (`stacks/notify/files/adapter.py:317-320`), so before this no HA fleet warning reached anyone.
+- **Alternatives considered**: a Loki rule on the bouncer's block lines per address (Viktor chose the fleet-wide rule); raising the rules to critical.

@@ -43,8 +43,8 @@ Run these on the simulated Box (infra doc, "Testing with a simulated box", Site 
 
 ## 5. Config export
 
-1. Change an automation and run `sudo systemctl start fleet-config-export`. Expected: one commit in `ha-fleet/site-sim1` under `ha-config/` with the change, and no `home-assistant_v2.db`, `.storage/auth` or logs. (`config.nightly-export`, `config.leaves-out`)
-2. Run it again with no change. Expected: no commit.
+1. Change an automation and run `sudo systemctl start fleet-config-export`. Expected: one commit in `ha-fleet/site-sim1` under `ha-config/` with the change, and no `home-assistant_v2.db`, `.storage/auth` or logs. (`config.nightly-commit`, `config.leaves-out`)
+2. Run it again with no change. Expected: one commit that changes only `last-export`. (`config.nightly-commit`)
 3. Make the push fail by breaking the remote URL. Expected: `config_export_failed` in the history. (`config.failure-shown`)
 
 ## 6. Alerts
@@ -57,3 +57,17 @@ Run these on the simulated Box (infra doc, "Testing with a simulated box", Site 
 ## 7. No touch after provisioning
 
 On a provisioned Box, start a Run and trace it with `strace -f -e connect`. Expected: no connection to `192.168.100.10` from the Run. (`provision.no-touch-after`)
+
+## 8. GitHub copies (2026-12-24)
+
+1. `homelab fleet mirror --all`. Expected: private `ViktorBarzin/fleet`, `fleet-boot`, `site-sim2` and `site-vili-2007` exist on GitHub with the same head commit as Forgejo. Run it again. Expected: every line says nothing changed. (`mirror.fleet-repos`, `mirror.private`, `mirror.repair`)
+2. Make GitHub unreachable for the test Box's add (a wrong token in a test Vault path), and add a test Site. Expected: the Site is added, the Request output has the mirror warning; with the token back, `homelab fleet mirror <slug>` makes the copy. (`mirror.on-add`)
+3. Rename the test Site. Expected: the GitHub copy has the new name and the next export arrives there. (`mirror.on-rename`)
+4. Remove the test Site. Expected: its GitHub copy is archived. (`mirror.kept-on-remove`)
+
+## 9. Alerts that reach a person (2026-12-24)
+
+1. From outside the cluster, PUT a file to `/sites/` with a wrong login. Expected: `HAFleetBackupUploadRefused` fires and Viktor has a Slack message within a few minutes. (`backup.alert-upload-refused`, `alert.reaches-viktor`)
+2. Stop `fleet-config-export.timer` on `sim2` and run `HAFleetConfigExportStale` with a 1-minute threshold. Expected: it names `sim2`. (`config.alert-stale`)
+3. Delete `site-sim2`'s push mirror in Forgejo and run `HAFleetRepoMirrorBroken` with a 1-minute threshold. Expected: it names the repo; `homelab fleet mirror sim2` clears it. (`mirror.alert-broken`)
+4. `promtool test rules` through `tests/ha-fleet-alerts.test.sh` covers each new rule's firing and quiet cases.

@@ -62,11 +62,26 @@ Runs the playbook without taking `/run/fleet-pull.lock`; only `fleet-reset` call
 - `ha_fleet_backup_store_quota_bytes`
 - `ha_fleet_site_backup_newest_seconds{site}`: a Unix time for every provisioned Site, or its provisioning time when it has no backup.
 - `ha_fleet_backup_status_read_seconds`: when the worker last read the store.
+- `ha_fleet_repo_mirror_ok_seconds{repo}`: `repo_status.mirror_ok_at`, 0 when the repo has no GitHub copy or never synced.
+- `ha_fleet_site_config_export_seconds{site}`: `repo_status.export_at` for every provisioned Site, or its provisioning time when it has none.
 
-## Alerts (infra `stacks/ha-fleet-manager`)
+## Alerts (infra `stacks/monitoring`, group "HA fleet manager")
 
 | alert | condition |
 |---|---|
 | `HAFleetBackupStoreNearFull` | `ha_fleet_backup_store_bytes / ha_fleet_backup_store_quota_bytes > 0.8` for 30 m |
-| `HAFleetSiteBackupStale` | `time() - ha_fleet_site_backup_newest_seconds > 36*3600` for 30 m |
+| `HAFleetSiteBackupStale` | `time() - ha_fleet_site_backup_newest_seconds > 8*24*3600` for 30 m |
 | `HAFleetBackupStatusStale` | `time() - ha_fleet_backup_status_read_seconds > 3600` |
+| `HAFleetBackupUploadRefused` | any PUT to the store's `/sites/` route answered other than 2xx in the last hour (R17) |
+| `HAFleetConfigExportStale` | `time() - ha_fleet_site_config_export_seconds > 48*3600` for 30 m |
+| `HAFleetRepoMirrorBroken` | `time() - ha_fleet_repo_mirror_ok_seconds > 24*3600` for 30 m |
+
+Viktor receives the whole group on Slack through his notify settings (`alert.reaches-viktor`).
+
+## `homelab fleet mirror` (infra `cli/fleet_mirror.go`, 2026-12-24)
+
+- `homelab fleet mirror <slug>`: makes or fixes the GitHub copy of `ha-fleet/site-<slug>` (R14). Prints one line per step and `mirror: ok` or `mirror: missing (<reason>)`; exits 0 when the copy is in place, 1 otherwise.
+- `homelab fleet mirror --all`: the same for `ha-fleet/fleet`, `viktor/fleet-boot` and every Site repo.
+- `--check --json` (with a slug or `--all`): reads only; prints `[{"repo","slug","github","last_update","last_error","export_at"}]`. The worker runs `homelab fleet mirror --all --check --json` with each status poll.
+- The token comes from Vault `secret/ha-fleet/_github`, never from argv or env.
+- `add` runs the mirror step after the stack apply and prints `warning: mirror missing (<reason>); run homelab fleet mirror <slug>` on failure, keeping exit 0. `rename` and `remove` follow R16.

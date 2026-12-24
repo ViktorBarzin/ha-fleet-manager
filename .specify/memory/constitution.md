@@ -15,11 +15,11 @@ Every server function and `/api` route starts with `requireFleetAdmin`, the `HA 
 UI, code and specs use the fleet glossary (`GLOSSARY.md` in `ha-fleet/fleet`): Site, Box, Service tag, Enrollment, Run, Release, Rotation, Request, Fleet admin, Installer login, fleet default. Buttons say "apply config" for a Run; code and the Request kind stay `run`.
 
 ### No client facts in the repo
-This repo is public. Client names, domains, addresses, Service tags and credentials go only to Vault, `homelab memory` and the private `ha-fleet/site-<slug>` repos, never into code, tests, specs or commits.
+This repo is public. Client names, domains, addresses, Service tags and credentials go only to Vault, `homelab memory`, the private `ha-fleet/site-<slug>` repos and their private GitHub copies, never into code, tests, specs or commits.
 
 ### Two paths to production
 A push to `master` builds and deploys the web app. The worker reaches production only when infra's `stacks/ha-fleet-manager/worker.tf` takes its new image tag, and a CLI change reaches the worker only through a new worker build, so a plan that changes the worker or the CLI includes that step.
 
 Working rules for agents live in AGENTS.md; this file holds only what a plan for this repo must respect.
 
-**Version**: 1.1.0 | **Ratified**: 2026-12-12 | **Last Amended**: 2026-12-12
+**Version**: 1.2.0 | **Ratified**: 2026-12-12 | **Last Amended**: 2026-12-24

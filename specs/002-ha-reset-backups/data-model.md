@@ -21,6 +21,20 @@ The web app writes no new table, so the constitution is unchanged.
 |---|---|---|---|
 | `reset` | the Site | `{}` | `homelab fleet reset <slug>` |
 
+### `repo_status` (new 2026-12-24; the worker writes it)
+
+| column | type | rule |
+|---|---|---|
+| repo | text | primary key, `<owner>/<name>` on Forgejo |
+| slug | text, nullable | the Site, for Site repos |
+| github | text, nullable | the GitHub copy's `owner/name`; null when there is none |
+| mirror_ok_at | timestamptz, nullable | the last push mirror sync with no error; kept from the row before when the newest sync failed |
+| last_error | text, nullable | Forgejo's `last_error` of the newest sync |
+| export_at | timestamptz, nullable | Site repos only: the newest commit that touched `last-export` |
+| read_at | timestamptz | |
+
+A rename moves the row with the Site's other rows. The web app only reads it.
+
 ## Vault
 
 | path | keys | written by | read by |
@@ -28,6 +42,7 @@ The web app writes no new table, so the constitution is unchanged.
 | `secret/ha-fleet-backups` | `url`, `master`, `admin_password` | `stacks/ha-fleet-backups` (CI may apply it) | `stacks/ha-fleet`, CLI, worker |
 | `secret/ha-fleet/<slug>` | adds `backup_key`, `reset_token`, `store_username`, `store_password` | `stacks/ha-fleet` | CLI (bundle, reset) |
 | `secret/ha-fleet-login/<slug>` | adds `backup_key`, `store_username`, `store_password` | `stacks/ha-fleet` | web reveal (`backup.settings-shown`) |
+| `secret/ha-fleet/_github` | `token` (fine-grained, no expiry) | an admin, from Viktor's secret prompt | CLI `fleet mirror`, `add`, `rename`, `remove` |
 | `secret/ha-fleet/_golden` | `sha256`, `key`, `owner_username`, `owner_password`, `saved_at`, `saved_by` | CLI `golden save` | Fleet admins |
 
 `_sites` entries gain an optional `store_login_version`, default 1.
@@ -86,3 +101,7 @@ golden/current.json         # {"sha256","key","owner_username","owner_password",
 queued -> started -> backup made | no backup -> wiped -> provisioned
                                              \-> provision failed
 ```
+
+## Site repo: `last-export` (2026-12-24)
+
+One line, the UTC time of the export in ISO 8601, at the repo root. Written every night, so every night is one commit "Home Assistant config, <day>".

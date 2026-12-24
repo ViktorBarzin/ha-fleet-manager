@@ -1,6 +1,6 @@
 # Implementation Plan: Home Assistant reset, golden base and backups
 
-**Branch**: `002-ha-reset-backups` | **Date**: 2026-12-12 | **Spec**: [spec.md](spec.md)
+**Branch**: `002-ha-reset-backups` | **Date**: 2026-12-12, extended 2026-12-24 | **Spec**: [spec.md](spec.md)
 
 **Input**: Feature specification from `/specs/002-ha-reset-backups/spec.md`
 
@@ -11,6 +11,8 @@ Every Box sends a weekly encrypted Home Assistant backup, Sundays at 02:00 Site 
 A Reset, from the fleet manager or a button in Home Assistant, holds the Run lock, backs up to the store, then deletes the Home Assistant VM disk. The playbook makes a new disk and provisions it. Provisioning onboards the Site admin first, then restores the golden backup saved from the devvm, renames its owner and revokes its tokens.
 
 A nightly timer exports the config to the Site repo for history. Decisions, sources and the challengers' findings are in [research.md](research.md).
+
+**2026-12-24 (User Stories 6 and 7)**: the export commits every night with a stamp. `homelab fleet mirror` gives each fleet repo a private GitHub copy through a Forgejo push mirror, with the fleet's own GitHub token. `fleet add`, `rename` and `remove` call it. The worker reads the mirrors' and exports' state every 10 minutes into `repo_status`, and the web app exports it. Three new alerts join the group "HA fleet manager", and Viktor's notify settings send that group to Slack. Research R13 to R17.
 
 ## Technical Context
 
@@ -30,6 +32,8 @@ A nightly timer exports the config to the Site repo for history. Decisions, sour
 
 **Constraints**:
 - No Run contacts a provisioned Home Assistant.
+- ha-fleet-bot reaches only the ha-fleet org, plus admin on `viktor/fleet-boot` alone (Viktor, 2026-12-24). The GitHub token is read from Vault by the CLI and never passed in argv.
+- Neither Forgejo Terraform provider has a push-mirror resource, so mirrors are made through Forgejo's REST API by the CLI.
 - Secrets travel only on stdin or in the 0600 bundle.
 - Boxes reach only our public endpoints.
 - CI cannot write `secret/ha-fleet/*`, so the store's secrets go to `secret/ha-fleet-backups`.
@@ -47,10 +51,12 @@ A nightly timer exports the config to the Site repo for history. Decisions, sour
 | A Request is parsed twice and runs with no shell | `reset` gets a pattern in `src/lib/fleet.ts` and in infra `cli/fleet.go`. The Reset's secrets go on stdin to fleet-ops. The golden key and login go to the CLI on the terminal or stdin, never into argv. | Pass |
 | Only Fleet admins get in | `/base`, the Reset action and the new reveal start with `requireFleetAdmin`. The Box-facing endpoints live on the Box and in the store, not in this app. | Pass |
 | Fleet words | Site, Box, Request, Run, Fleet admin, Installer login. New words: golden backup, Reset, Site backup, backup store; add them to `GLOSSARY.md`. | Pass |
-| No client facts in the repo | Tests use `sim1` and example values. Client config exists only in the private Site repo and in the store. | Pass |
+| No client facts in the repo | Tests use `sim1` and example values. Client config exists only in the private Site repo, its private GitHub copy and the store. The principle is amended (1.2.0) to name the private GitHub copies. | Pass |
 | Two paths to production | The worker and the CLI change, so the plan includes a worker image build and the `worker.tf` tag bump. | Pass |
 
 Re-checked after Phase 1: unchanged.
+
+2026-12-24 check: `homelab fleet mirror` is a fleet change made by the CLI; the web app queues nothing new, and the worker only reads `mirror --check`. No Request carries the token. New words: GitHub copy (add to `GLOSSARY.md`). The worker and CLI change again, so the delivery order ends with a worker build and tag bump. Pass.
 
 ## Project Structure
 
@@ -100,6 +106,19 @@ ha-fleet-manager (this repo, master)
 └── tests and e2e for each requirement ID
 ```
 
+2026-12-24 additions:
+
+```text
+ha-fleet/fleet:   tools/fleet-config-export (stamp, commit every night), tests/test_fleet_config_export.py, GLOSSARY.md
+infra:            cli/fleet_mirror.go (+ _test.go): mirror <slug>|--all [--check] [--json]; add, rename, remove call it
+                  stacks/forgejo-acl: forgejo_collaborator ha-fleet-bot admin on viktor/fleet-boot
+                  stacks/monitoring prometheus_chart_values.tpl: 3 rules in "HA fleet manager"; tests/ha-fleet-alerts/
+                  docs/architecture/ha-fleet.md: Backups fix (weekly), new "GitHub copies" section; stacks/ha-fleet-manager/worker.tf tag
+Vault:            secret/ha-fleet/_github token (written by an admin)
+this repo:        src/server/db/schema.server.ts repo_status (+ migration); src/worker/repos.ts; src/server/metrics.server.ts;
+                  .specify/memory/constitution.md 1.2.0; AGENTS.md rule; README
+```
+
 **Structure Decision**: The Box does the work: reset, export and provisioning live in the signed playbook. The CLI owns every fleet change, the web app queues Requests, and infra provides the store and the alerts.
 
 ## Delivery order
@@ -117,10 +136,24 @@ Each step ends in a state that can be checked.
 | 7 | Fleet manager: kind `reset`, `/base`, Reset dialog, reveal, worker store poll and pruning, metrics; worker image and tag bump; PrometheusRules; quickstart 6 | UI, alerts |
 | 8 | Docs: infra doc sections, fleet README and glossary, this repo's README | |
 
+2026-12-24 steps:
+
+| # | step | proves |
+|---|---|---|
+| 9 | Viktor makes the fine-grained token (All repositories; Administration, Repository creation and Contents write; no expiry); it goes to Vault `secret/ha-fleet/_github` through a secret prompt | `mirror.own-token` |
+| 10 | `stacks/forgejo-acl`: ha-fleet-bot admin on `viktor/fleet-boot` | R15 |
+| 11 | CLI `fleet mirror` with tests against a fake Forgejo and GitHub; `homelab fleet mirror --all` on the live fleet, twice: the second run changes nothing | `mirror.fleet-repos`, `mirror.private`, `mirror.repair` |
+| 12 | CLI `add`, `rename`, `remove` call it; quickstart 8 on `sim2` | `mirror.on-add`, `mirror.on-rename`, `mirror.kept-on-remove` |
+| 13 | Export stamp: signed Release; one night later every Site repo and its GitHub copy has the stamp commit | `config.nightly-commit`, `outcome.config-off-site` |
+| 14 | Worker `repo_status` poll, metrics, worker build and tag bump | inputs of the alerts |
+| 15 | Alert rules and their tests; Viktor's notify group setting; quickstart 9 | `config.alert-stale`, `mirror.alert-broken`, `backup.alert-upload-refused`, `alert.reaches-viktor` |
+| 16 | Docs: infra doc, constitution, AGENTS.md rule, README, glossary | |
+
 ha1 is not reset by this plan. A Fleet admin sets its backups up by hand from the revealed settings, or Resets it when Viktor says so (spec Assumptions).
 
 ## Complexity Tracking
 
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|-------------------------------------|
+| ha-fleet-bot gets admin on one repo outside its org (`viktor/fleet-boot`) | Forgejo lets only a repo admin create or read a push mirror, and the boot server is a fleet part. | Moving the repo into the org changes Cloud's build source and every clone's address with no SSH redirect; a hand-made mirror has no alert. |
 | Three rclone processes in one pod, with a login check | Each Site must reach only its own folder, Boxes must read the golden backup and not write it, and one rclone process serves one tree. | A shared login lets one Box delete every Site's backups. A bucket per Site needs a step for every Site, and Viktor chose the derived login on 2026-12-12. |
