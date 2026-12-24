@@ -17,7 +17,7 @@ single source for how the parts work.
 | part | where | to production |
 |---|---|---|
 | fleet manager web app | this repo, https://ha-fleet.viktorbarzin.me | push to `master`: GitHub Actions builds, Woodpecker deploys |
-| fleet manager worker | this repo (`src/worker`, `Dockerfile.worker`) | the same push builds `ha-fleet-manager-worker:<app sha8>-<infra sha8>`; set `local.worker_image_tag` in infra `stacks/ha-fleet-manager/worker.tf` to it and `homelab tf apply ha-fleet-manager` from the infra main checkout |
+| fleet manager worker | this repo (`src/worker`, `Dockerfile.worker`) | the same push builds `ha-fleet-manager-worker:<app sha8>-<infra sha8>`; set `local.worker_image_tag` in infra `stacks/ha-fleet-manager/worker.tf` to it and land that on infra master, where CI applies it. By hand, `homelab tf apply ha-fleet-manager` runs only from the infra main checkout: the stack reads the git-crypt key from its `.git`, so a worktree cannot plan it |
 | `homelab fleet` CLI | infra `cli/fleet*.go`, `cli/cmd_fleet.go` | merge to infra master. The worker runs the CLI from its own image, so a CLI change reaches it only through a new worker build and the tag bump above |
 | boot server | `~/code/fleet-boot`, Forgejo `viktor/fleet-boot` (private), https://fleet-boot.viktorbarzin.me | push to `master`: Cloud builds and deploys it |
 | fleet playbook | Forgejo `ha-fleet/fleet` (public): `site.yml`, roles, profiles, USB image, install template, `GLOSSARY.md` | a commit on `main` signed with the fleet release key (its README); boxes apply it within 30 minutes and skip an unsigned one |
