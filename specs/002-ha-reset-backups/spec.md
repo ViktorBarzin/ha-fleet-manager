@@ -190,6 +190,7 @@ When a Site's backup, config export or mirror stops working, a Fleet admin hears
 - **golden.existing-unchanged**: Uploading a golden backup MUST NOT change Boxes already provisioned.
 - **config.nightly-commit**: A provisioned Box MUST export Home Assistant's configuration to the Site's private repo every night as one commit. The commit MUST record when the export ran, so a night with no other change still makes a commit.
 - **config.leaves-out**: The export MUST leave out the database, logs, backups, Home Assistant's login tokens and login store, 2FA secrets, the Site's backup key, `secrets.yaml`, which holds the reset token, and the marketplace's cache of every repository it lists, which changes on its own.
+- **config.redacts-secrets**: In Home Assistant's integration config (`.storage/core.config_entries`) the export MUST write a fixed placeholder in place of every password, secret, token, API key and webhook id, so neither the Site repo nor its GitHub copy holds a login, and a new token on the Box changes nothing in the repo. A file it cannot read MUST fail the export rather than be pushed as it is.
 - **config.read-only**: The export MUST only read Home Assistant and MUST work while the Box is marked provisioned.
 - **config.failure-shown**: A failed export MUST show in the Box's history with its reason.
 - **config.alert-stale**: An alert MUST fire for a Site whose newest commit in its repo is more than 48 hours old, and MUST name the Site.
@@ -235,7 +236,7 @@ When a Site's backup, config export or mirror stops working, a Fleet admin hears
 - Any Home Assistant user can start a Reset through Home Assistant's API, because Home Assistant has no per-user permission on actions; Viktor accepted this. The fleet manager Reset needs a Fleet admin.
 - The golden Home Assistant's owner has no 2FA, and the golden backup holds no logins to a person's own accounts, since every Box gets them.
 - Integration credentials that a client typed into Home Assistant land in the Site's private repo with the config export; Viktor accepted this.
-- The GitHub copies hold what the Site repos hold, client integration logins, coordinates and people's names included; Viktor accepted private GitHub repos for this on 2026-12-24.
+- The GitHub copies hold what the Site repos hold, coordinates and people's names included; Viktor accepted private GitHub repos for this on 2026-12-24. From 2026-12-25 the export writes no integration login (config.redacts-secrets): GitGuardian flagged the MQTT and backup store passwords and the companion app's tokens in the first copies, and the app's tokens change on their own, so each change raised a new alert. Logins exported before then stay in both repos' private history. A full Home Assistant backup still holds them, and the backup store login comes from Vault.
 - The fleet's GitHub token has no expiry (Viktor, 2026-12-24); the mirror alert catches a revoked token.
 - Full backups are not copied to GitHub: one is about 97 MB and GitHub refuses files over 100 MB. They stay in the store and the homelab's own backup copies.
 - The refused-upload alert covers the whole fleet: the store's request counts carry no Site name, and the security filter's log names the Site's address.
