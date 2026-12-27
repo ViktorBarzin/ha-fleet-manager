@@ -376,13 +376,13 @@ pymysql.
 
 ## Run locally
 
-Bun 1.4.3 or newer; on the devvm put `/usr/local/bin` first on PATH. With a
-throwaway Postgres (`docker run -e POSTGRES_PASSWORD=dev -p
-127.0.0.1:5433:5432 postgres:18`):
+Bun 1.4.3 or newer; on the devvm put `/usr/local/bin` first on PATH. For a
+throwaway Postgres use `devpg`, which keeps the data in RAM; a plain
+`docker run postgres` writes to the disk etcd shares and is blocked there:
 
 ```sh
 bun install
-export DATABASE_URL=postgres://postgres:dev@127.0.0.1:5433/postgres
+export DATABASE_URL=$(devpg start ha-fleet-manager --image postgres:18)
 bun run build && bun run migrate
 DEV_USER=me PORT=3100 bun run dev          # http://127.0.0.1:3100 as a Fleet admin
 HOMELAB_BIN=src/worker/testdata/fake-homelab bun src/entrypoints/worker.ts   # needs the FAKE_* names, see the script
