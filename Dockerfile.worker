@@ -16,7 +16,7 @@
 ARG INFRA_CI_TAG=latest
 
 # --- the worker bundle: one file, no node_modules at run time
-FROM oven/bun:1.4.3 AS app
+FROM oven/bun:1.5.0 AS app
 WORKDIR /src
 COPY package.json bun.lock bunfig.toml ./
 RUN bun install --frozen-lockfile
@@ -39,7 +39,7 @@ RUN CGO_ENABLED=0 go build -trimpath \
     && cp /infra/playbooks/files/devvm/presence /out/presence
 
 FROM tailscale/tailscale:v1.106.4 AS tailscale
-FROM oven/bun:1.4.3-alpine AS bun
+FROM oven/bun:1.5.0-alpine AS bun
 
 # --- runtime
 FROM ghcr.io/viktorbarzin/infra-ci:${INFRA_CI_TAG}
