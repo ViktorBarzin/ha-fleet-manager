@@ -6,16 +6,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
+import { Button, Input } from "@viktorbarzin/ui";
 import { useEffect, useState } from "react";
-
 import {
 	ErrorNote,
-	Field,
+	FormField,
 	RequestStateBadge,
 	Section,
 } from "#/components/fleet";
-import { Button } from "#/components/ui/button";
-import { Input } from "#/components/ui/input";
 import type { RequestState } from "#/lib/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import { renameSlugRefusal } from "#/lib/rename";
@@ -254,7 +252,7 @@ export function RenameCard({
 							queue.mutate({ from: slug, to: to.trim(), confirm: typed });
 					}}
 				>
-					<Field id="rename-to" label="New name" error={shown ?? undefined}>
+					<FormField id="rename-to" label="New name" error={shown ?? undefined}>
 						<Input
 							id="rename-to"
 							value={to}
@@ -267,8 +265,8 @@ export function RenameCard({
 							autoComplete="off"
 							aria-invalid={shown ? true : undefined}
 						/>
-					</Field>
-					<Field id="rename-confirm" label={`Type ${slug} to confirm`}>
+					</FormField>
+					<FormField id="rename-confirm" label={`Type ${slug} to confirm`}>
 						<Input
 							id="rename-confirm"
 							value={typed}
@@ -276,7 +274,7 @@ export function RenameCard({
 							className="font-mono"
 							autoComplete="off"
 						/>
-					</Field>
+					</FormField>
 					<Button
 						type="submit"
 						className="self-start"

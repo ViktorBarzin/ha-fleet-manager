@@ -57,7 +57,7 @@ function HistoryPage() {
 		queryFn: () => getHistory(),
 	});
 	return (
-		<main className="flex flex-col gap-4">
+		<div className="flex flex-col gap-4">
 			<h2 className="text-lg font-semibold">History</h2>
 			{history.isPending ? (
 				<p className="text-muted-foreground">Loading...</p>
@@ -114,6 +114,6 @@ function HistoryPage() {
 					))}
 				</ul>
 			)}
-		</main>
+		</div>
 	);
 }

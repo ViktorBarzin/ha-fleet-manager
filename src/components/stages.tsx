@@ -1,8 +1,9 @@
 /** A Site's Stage: a badge for the Fleet list, a timeline for its page. Client-safe. */
+
+import { cn } from "@viktorbarzin/ui";
 import type { InstallProgress } from "#/lib/progress";
 import type { Stage, StageState } from "#/lib/stages";
-import { cn } from "#/lib/utils";
-import { Badge, When } from "./fleet";
+import { StatusBadge, When } from "./fleet";
 
 const BADGE: Record<StageState, "good" | "bad" | "busy" | "quiet"> = {
 	done: "good",
@@ -12,10 +13,10 @@ const BADGE: Record<StageState, "good" | "bad" | "busy" | "quiet"> = {
 };
 
 const DOT: Record<StageState, string> = {
-	done: "bg-emerald-500",
-	problem: "bg-red-500",
-	working: "bg-amber-500",
-	waiting: "bg-sky-500",
+	done: "bg-ok",
+	problem: "bg-destructive",
+	working: "bg-busy",
+	waiting: "bg-waiting",
 };
 
 /** Six marks, one per step: filled when done, coloured where the Site is now. */
@@ -33,7 +34,7 @@ export function StageBar({ stage }: { stage: Stage }) {
 					className={cn(
 						"h-1.5 w-4 rounded-full",
 						step.done
-							? "bg-emerald-500"
+							? "bg-ok"
 							: step.id === stage.step
 								? DOT[stage.state]
 								: "bg-muted",
@@ -50,7 +51,7 @@ export function StageCell({ stage }: { stage: Stage }) {
 		<div className="flex flex-col gap-1" data-testid="stage">
 			<StageBar stage={stage} />
 			<span className="flex flex-wrap items-center gap-1.5">
-				<Badge kind={BADGE[stage.state]}>{stage.title}</Badge>
+				<StatusBadge kind={BADGE[stage.state]}>{stage.title}</StatusBadge>
 				{stage.since ? (
 					<span className="text-xs text-muted-foreground">
 						<When iso={stage.since} />
@@ -75,7 +76,7 @@ export function Timeline({ stage }: { stage: Stage }) {
 								className={cn(
 									"mt-1 flex size-4 shrink-0 items-center justify-center rounded-full border-2",
 									step.done
-										? "border-emerald-500 bg-emerald-500"
+										? "border-ok bg-ok"
 										: current
 											? cn("border-transparent", DOT[stage.state])
 											: "border-muted-foreground/40",
@@ -85,7 +86,7 @@ export function Timeline({ stage }: { stage: Stage }) {
 								<span
 									className={cn(
 										"w-0.5 flex-1",
-										step.done ? "bg-emerald-500" : "bg-border",
+										step.done ? "bg-ok" : "bg-border",
 									)}
 								/>
 							)}
@@ -109,9 +110,9 @@ export function Timeline({ stage }: { stage: Stage }) {
 							{current ? (
 								<div className="mt-1 flex flex-col gap-1">
 									<span className="flex flex-wrap items-center gap-1.5">
-										<Badge kind={BADGE[stage.state]} testId="stage-title">
+										<StatusBadge kind={BADGE[stage.state]} testId="stage-title">
 											{stage.title}
-										</Badge>
+										</StatusBadge>
 										{stage.since ? (
 											<span className="text-xs text-muted-foreground">
 												since <When iso={stage.since} />
@@ -140,9 +141,9 @@ export function Timeline({ stage }: { stage: Stage }) {
 			})}
 			{stage.step === "live" && stage.steps.every((s) => s.done) ? (
 				<li className="mt-2 flex flex-wrap items-center gap-1.5 pl-7">
-					<Badge kind={BADGE[stage.state]} testId="stage-title">
+					<StatusBadge kind={BADGE[stage.state]} testId="stage-title">
 						{stage.title}
-					</Badge>
+					</StatusBadge>
 					<span className="text-sm text-muted-foreground">{stage.detail}</span>
 				</li>
 			) : null}
@@ -174,9 +175,7 @@ export function InstallBar({ progress }: { progress: InstallProgress }) {
 				<div
 					className={cn(
 						"h-full rounded-full transition-[width] duration-700",
-						progress.estimated
-							? "animate-pulse bg-amber-500/60"
-							: "bg-amber-500",
+						progress.estimated ? "animate-pulse bg-busy/60" : "bg-busy",
 					)}
 					style={{ width: `${Math.max(progress.percent, 2)}%` }}
 				/>

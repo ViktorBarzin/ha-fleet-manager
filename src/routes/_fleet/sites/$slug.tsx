@@ -6,8 +6,8 @@ import {
 	useNavigate,
 } from "@tanstack/react-router";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
+import { Button, cn, Input } from "@viktorbarzin/ui";
 import { useEffect, useState } from "react";
-
 import {
 	BlockedNow,
 	History,
@@ -16,13 +16,13 @@ import {
 } from "#/components/box-history";
 import { BoxDomainFields } from "#/components/domain-picker";
 import {
-	Badge,
 	BoxWarnings,
 	ErrorNote,
 	Queued,
 	RequestStateBadge,
 	RunResult,
 	Section,
+	StatusBadge,
 	When,
 } from "#/components/fleet";
 import { ProfileField } from "#/components/profile-field";
@@ -34,8 +34,6 @@ import {
 	useSiteRename,
 } from "#/components/site-rename";
 import { InstallBar, Timeline } from "#/components/stages";
-import { Button } from "#/components/ui/button";
-import { Input } from "#/components/ui/input";
 import { BACKUP_SETTINGS, STORE_SETUP_HINT } from "#/lib/backups";
 import { canMoveBox, hostname } from "#/lib/domains";
 import {
@@ -63,7 +61,6 @@ import {
 	type Stage,
 	siteStage,
 } from "#/lib/stages";
-import { cn } from "#/lib/utils";
 import {
 	dropPlan,
 	enrollPlanned,
@@ -180,7 +177,7 @@ function SitePage() {
 
 	if (!status && !plan)
 		return (
-			<main className="flex flex-col gap-4">
+			<div className="flex flex-col gap-4">
 				{back}
 				{title}
 				{renameNotice}
@@ -192,12 +189,12 @@ function SitePage() {
 					</p>
 				)}
 				<RequestList history={history} />
-			</main>
+			</div>
 		);
 
 	if (!status && plan)
 		return (
-			<main className="flex flex-col gap-4">
+			<div className="flex flex-col gap-4">
 				{back}
 				<div className="flex items-center gap-3">
 					<SiteThumb slug={slug} version={photo ?? undefined} />
@@ -209,12 +206,12 @@ function SitePage() {
 				<PlanSection plan={plan} />
 				<SitePhotoCard slug={slug} version={photo} />
 				<RequestList history={history} />
-			</main>
+			</div>
 		);
 
 	if (!status) return null;
 	return (
-		<main className="flex flex-col gap-4">
+		<div className="flex flex-col gap-4">
 			{back}
 			<SiteHeader
 				slug={slug}
@@ -305,7 +302,7 @@ function SitePage() {
 					</details>
 				</>
 			) : null}
-		</main>
+		</div>
 	);
 }
 
@@ -378,9 +375,9 @@ function SiteHeader({
 				<span className="flex flex-wrap items-center gap-2">
 					{reset ? (
 						<>
-							<Badge kind={RESET_HEALTH[reset].tone} testId="stage-title">
+							<StatusBadge kind={RESET_HEALTH[reset].tone} testId="stage-title">
 								{RESET_HEALTH[reset].title}
-							</Badge>
+							</StatusBadge>
 							<span>
 								{RESET_HEALTH[reset].detail}
 								{status.online ? "" : " The Box is offline."}
@@ -388,9 +385,9 @@ function SiteHeader({
 						</>
 					) : (
 						<>
-							<Badge kind={STAGE_TONE[stage.state]} testId="stage-title">
+							<StatusBadge kind={STAGE_TONE[stage.state]} testId="stage-title">
 								{stage.title}
-							</Badge>
+							</StatusBadge>
 							<span>{stage.detail}</span>
 						</>
 					)}

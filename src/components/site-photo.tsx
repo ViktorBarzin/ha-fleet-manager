@@ -1,10 +1,9 @@
 /** A Site's photo: the card on the Site page and the thumbnail on the Fleet list. Client-safe. */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
+import { Button } from "@viktorbarzin/ui";
 import { useRef, useState } from "react";
-
 import { ErrorNote, Section } from "#/components/fleet";
-import { Button } from "#/components/ui/button";
 import { photoApiUrl, photoUrl } from "#/lib/photo";
 import { shrinkPicture } from "#/lib/photo-resize";
 import { fleetKeys } from "#/lib/query-keys";

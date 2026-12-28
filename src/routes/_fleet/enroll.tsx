@@ -1,13 +1,11 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
+import { Button, Input } from "@viktorbarzin/ui";
 import { type FormEvent, useState } from "react";
-
 import { BoxDomainFields } from "#/components/domain-picker";
-import { ErrorNote, Field, Section } from "#/components/fleet";
+import { ErrorNote, FormField, Section } from "#/components/fleet";
 import { ProfileField } from "#/components/profile-field";
-import { Button } from "#/components/ui/button";
-import { Input } from "#/components/ui/input";
 import {
 	DEFAULT_TIMEZONE,
 	type DomainChoice,
@@ -106,7 +104,7 @@ function EnrollPage() {
 	}
 
 	return (
-		<main className="flex max-w-xl flex-col gap-4">
+		<div className="flex max-w-xl flex-col gap-4">
 			<Section title="Add a Site">
 				<p className="text-sm text-muted-foreground">
 					The Box installs itself on its next USB boot, within 30 days. Its HA
@@ -116,7 +114,7 @@ function EnrollPage() {
 					arrives.
 				</p>
 				<form className="flex flex-col gap-3" onSubmit={submit} noValidate>
-					<Field
+					<FormField
 						id="slug"
 						label="Site"
 						hint="A short neutral code, never the client's name: a-z, 0-9 and -."
@@ -129,8 +127,8 @@ function EnrollPage() {
 							onChange={(e) => set("slug", e.target.value)}
 							aria-invalid={Boolean(errors.slug)}
 						/>
-					</Field>
-					<Field
+					</FormField>
+					<FormField
 						id="service_tag"
 						label="Service tag"
 						hint="The serial on the Box's label, 5 to 20 letters and digits. Empty saves the Site as planned."
@@ -143,14 +141,14 @@ function EnrollPage() {
 							onChange={(e) => set("service_tag", e.target.value)}
 							aria-invalid={Boolean(errors.service_tag)}
 						/>
-					</Field>
+					</FormField>
 					<ProfileField
 						list={profiles.data}
 						value={profile}
 						onChange={(value) => set("profile", value)}
 						error={errors.profile}
 					/>
-					<Field
+					<FormField
 						id="location"
 						label="Location"
 						hint={`Where the Site is; private. At most ${MAX_LOCATION} characters.`}
@@ -164,15 +162,15 @@ function EnrollPage() {
 							onChange={(e) => set("location", e.target.value)}
 							className="rounded-md border border-input bg-transparent px-3 py-1.5 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
 						/>
-					</Field>
-					<Field id="timezone" label="Time zone" error={errors.timezone}>
+					</FormField>
+					<FormField id="timezone" label="Time zone" error={errors.timezone}>
 						<Input
 							id="timezone"
 							value={form.timezone}
 							onChange={(e) => set("timezone", e.target.value)}
 							aria-invalid={Boolean(errors.timezone)}
 						/>
-					</Field>
+					</FormField>
 					<BoxDomainFields
 						value={ownDomain}
 						onChange={setOwnDomain}
@@ -224,6 +222,6 @@ function EnrollPage() {
 				) : null}
 				<ErrorNote error={enroll.error} />
 			</Section>
-		</main>
+		</div>
 	);
 }

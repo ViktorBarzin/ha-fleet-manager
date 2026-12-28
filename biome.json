@@ -11,7 +11,6 @@
 			"**",
 			"!**/dist",
 			"!**/routeTree.gen.ts",
-			"!**/src/styles.css",
 			"!**/drizzle/meta",
 			"!**/.output",
 			"!**/.tanstack",
@@ -37,6 +36,11 @@
 		"enabled": true,
 		"rules": {
 			"recommended": true
+		}
+	},
+	"css": {
+		"parser": {
+			"tailwindDirectives": true
 		}
 	},
 	"javascript": {

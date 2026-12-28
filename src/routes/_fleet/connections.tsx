@@ -1,11 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
+import { Button } from "@viktorbarzin/ui";
 import { useState } from "react";
-
 import { DefaultDomainFields } from "#/components/domain-picker";
 import { ErrorNote, Queued } from "#/components/fleet";
-import { Button } from "#/components/ui/button";
 import {
 	canSetDefault,
 	hostname,
@@ -34,7 +33,7 @@ function DefaultDomainPage() {
 	const fleetDefault = list?.default ?? null;
 
 	return (
-		<main className="flex max-w-2xl flex-col gap-4">
+		<div className="flex max-w-2xl flex-col gap-4">
 			<h2 className="text-lg font-semibold">Fleet default domain</h2>
 			<p className="text-sm text-muted-foreground">
 				Every Box follows the fleet default, unless its own page gives it a
@@ -80,7 +79,7 @@ function DefaultDomainPage() {
 					)}
 				</>
 			)}
-		</main>
+		</div>
 	);
 }
 

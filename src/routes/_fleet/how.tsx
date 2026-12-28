@@ -1,7 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-
+import { cn } from "@viktorbarzin/ui";
 import { Section } from "#/components/fleet";
-import { cn } from "#/lib/utils";
 
 /** How a Box goes from a name to Live, and how the parts talk to each other. */
 export const Route = createFileRoute("/_fleet/how")({
@@ -11,12 +10,10 @@ export const Route = createFileRoute("/_fleet/how")({
 type Who = "Fleet admin" | "Installer" | "Box" | "Worker";
 
 const WHO_TONE: Record<Who, string> = {
-	"Fleet admin":
-		"bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200",
-	Installer: "bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-200",
-	Box: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
-	Worker:
-		"bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200",
+	"Fleet admin": "bg-role-admin/15 text-role-admin",
+	Installer: "bg-role-installer/15 text-role-installer",
+	Box: "bg-role-box/15 text-role-box",
+	Worker: "bg-role-worker/15 text-role-worker",
 };
 
 const STEPS: {
@@ -92,7 +89,7 @@ function WhoBadge({ who }: { who: Who }) {
 
 function HowPage() {
 	return (
-		<main className="flex flex-col gap-4">
+		<div className="flex flex-col gap-4">
 			<div>
 				<h2 className="text-lg font-semibold">How it works</h2>
 				<p className="text-sm text-muted-foreground">
@@ -180,7 +177,7 @@ function HowPage() {
 					</li>
 				</ol>
 			</Section>
-		</main>
+		</div>
 	);
 }
 
@@ -317,7 +314,7 @@ function PartsDiagram() {
 				width="220"
 				height="70"
 				rx="8"
-				className="fill-amber-50 stroke-amber-600 dark:fill-amber-950"
+				className="fill-role-box/10 stroke-role-box"
 			/>
 			<text x="410" y="256" textAnchor="middle" className={label}>
 				Box at the Site

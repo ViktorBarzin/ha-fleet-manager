@@ -3,7 +3,7 @@
  * so a typo cannot reach the CLI. Client safe.
  */
 import { SELECT_CLASS } from "#/components/domain-picker";
-import { Field } from "#/components/fleet";
+import { FormField } from "#/components/fleet";
 import { notLoadedMessage, type ProfileList } from "#/lib/profiles";
 
 /** `list` undefined is still loading. */
@@ -21,7 +21,7 @@ export function ProfileField({
 	const profiles = list?.ok ? list.profiles : [];
 	const failed = list?.ok === false ? notLoadedMessage(list.reason) : undefined;
 	return (
-		<Field
+		<FormField
 			id="profile"
 			label="Profile"
 			hint="The kind of hardware: a file under profiles/ in the fleet repo."
@@ -42,6 +42,6 @@ export function ProfileField({
 					</option>
 				))}
 			</select>
-		</Field>
+		</FormField>
 	);
 }

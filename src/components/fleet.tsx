@@ -1,9 +1,8 @@
 /** Small pieces the fleet pages share. Client-safe. */
 import { Link } from "@tanstack/react-router";
+import { Badge, Field, FieldDescription, FieldLabel } from "@viktorbarzin/ui";
 import type { ReactNode } from "react";
-
 import { boxWarnings, type RequestState, type RunStatus } from "#/lib/fleet";
-import { cn } from "#/lib/utils";
 
 /** "3 min ago", "2 h ago", "4 days ago"; empty for null. */
 export function ago(iso: string | null | undefined, now = Date.now()): string {
@@ -31,14 +30,15 @@ export function When({ iso }: { iso: string | null | undefined }) {
 	);
 }
 
+/** The fleet's state colours (src/theme.css) on the library's Badge. */
 const tone = {
-	good: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200",
-	bad: "bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-200",
-	busy: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
+	good: "bg-ok/15 text-ok",
+	bad: "bg-destructive/10 text-destructive dark:bg-destructive/20",
+	busy: "bg-busy/15 text-busy",
 	quiet: "bg-muted text-muted-foreground",
 } as const;
 
-export function Badge({
+export function StatusBadge({
 	kind,
 	children,
 	testId,
@@ -48,23 +48,17 @@ export function Badge({
 	testId?: string;
 }) {
 	return (
-		<span
-			data-testid={testId}
-			className={cn(
-				"inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium",
-				tone[kind],
-			)}
-		>
+		<Badge data-testid={testId} className={tone[kind]}>
 			{children}
-		</span>
+		</Badge>
 	);
 }
 
 export function Online({ online }: { online: boolean }) {
 	return online ? (
-		<Badge kind="good">online</Badge>
+		<StatusBadge kind="good">online</StatusBadge>
 	) : (
-		<Badge kind="quiet">offline</Badge>
+		<StatusBadge kind="quiet">offline</StatusBadge>
 	);
 }
 
@@ -75,7 +69,7 @@ export function RunResult({ run }: { run: RunStatus | null }) {
 		run.result === "ok" ? "good" : run.result === "failed" ? "bad" : "quiet";
 	return (
 		<span className="flex flex-wrap items-center gap-1.5">
-			<Badge kind={kind}>{run.result}</Badge>
+			<StatusBadge kind={kind}>{run.result}</StatusBadge>
 			<When iso={run.finished_at} />
 		</span>
 	);
@@ -91,9 +85,9 @@ export function RequestStateBadge({ state }: { state: RequestState }) {
 					? "busy"
 					: "quiet";
 	return (
-		<Badge kind={kind} testId="request-state">
+		<StatusBadge kind={kind} testId="request-state">
 			{state}
-		</Badge>
+		</StatusBadge>
 	);
 }
 
@@ -128,7 +122,7 @@ export function ErrorNote({ error }: { error: unknown }) {
 }
 
 /** One labelled form field with its error; the child control carries `id`. */
-export function Field({
+export function FormField({
 	id,
 	label,
 	hint,
@@ -142,20 +136,16 @@ export function Field({
 	children: ReactNode;
 }) {
 	return (
-		<div className="flex flex-col gap-1 text-sm">
-			<label htmlFor={id} className="font-medium">
-				{label}
-			</label>
+		<Field className="gap-1.5" data-invalid={error ? true : undefined}>
+			<FieldLabel htmlFor={id}>{label}</FieldLabel>
 			{children}
-			{hint ? (
-				<span className="text-xs text-muted-foreground">{hint}</span>
-			) : null}
+			{hint ? <FieldDescription>{hint}</FieldDescription> : null}
 			{error ? (
-				<span className="text-xs text-destructive" data-testid={`${id}-error`}>
+				<span className="text-sm text-destructive" data-testid={`${id}-error`}>
 					{error}
 				</span>
 			) : null}
-		</div>
+		</Field>
 	);
 }
 
@@ -179,9 +169,9 @@ export function BoxWarnings({ run }: { run: RunStatus | null }) {
 	return (
 		<span className="flex flex-wrap gap-1">
 			{warnings.map((warning) => (
-				<Badge key={warning} kind="bad" testId="box-warning">
+				<StatusBadge key={warning} kind="bad" testId="box-warning">
 					{warning}
-				</Badge>
+				</StatusBadge>
 			))}
 		</span>
 	);

@@ -5,8 +5,10 @@ import {
 	addUser,
 	call,
 	collectErrors,
+	pickColourMode,
 	seedSite,
 	shot,
+	sidebar,
 	signedInPage,
 	storedPhotos,
 } from "./fixtures";
@@ -213,10 +215,7 @@ test("photo.fleet-thumbnail: the Fleet list starts each row with the thumbnail o
 	const errors = collectErrors(page);
 	await addPhoto(page, 2000, 1000, RED);
 
-	await page
-		.getByRole("navigation")
-		.getByRole("link", { name: "Fleet", exact: true })
-		.click();
+	await sidebar(page).getByRole("link", { name: "Fleet", exact: true }).click();
 	const withPhoto = page.getByTestId("site").filter({ hasText: "site-1" });
 	const without = page.getByTestId("site").filter({ hasText: "site-2" });
 	const thumb = withPhoto.getByTestId("site-thumb");
@@ -238,7 +237,7 @@ test("photo.fleet-thumbnail: the Fleet list starts each row with the thumbnail o
 	const e = await empty.boundingBox();
 	expect(a && e && [a.width, a.height]).toEqual(e && [e.width, e.height]);
 	await shot(page, "photo-fleet-list");
-	await page.getByRole("button", { name: "Dark" }).click();
+	await pickColourMode(page, "Dark");
 	await shot(page, "photo-fleet-list-dark");
 
 	// A click on the thumbnail opens the Site, like a click anywhere in the row.
@@ -387,12 +386,9 @@ test("photo.one-per-site: a Planned Site takes a photo on its page, and keeps it
 	await expect(page.getByRole("button", { name: "Add photo" })).toBeVisible();
 
 	await addPhoto(page, 1200, 900, RED);
-	await page.getByRole("button", { name: "Dark" }).click();
+	await pickColourMode(page, "Dark");
 	await shot(page, "photo-planned-site-dark");
-	await page
-		.getByRole("navigation")
-		.getByRole("link", { name: "Fleet", exact: true })
-		.click();
+	await sidebar(page).getByRole("link", { name: "Fleet", exact: true }).click();
 	await expect(
 		page
 			.getByTestId("site")

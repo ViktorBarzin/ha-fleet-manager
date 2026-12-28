@@ -5,12 +5,21 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
-import { AlertDialog } from "radix-ui";
+import {
+	AlertDialog,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+	AlertDialogTrigger,
+	Button,
+	Input,
+} from "@viktorbarzin/ui";
 import { useState } from "react";
 
-import { Badge, ErrorNote, Section, When } from "#/components/fleet";
-import { Button } from "#/components/ui/button";
-import { Input } from "#/components/ui/input";
+import { ErrorNote, Section, StatusBadge, When } from "#/components/fleet";
 import { fleetKeys } from "#/lib/query-keys";
 import type { ResetPhase, ResetView } from "#/lib/reset";
 import {
@@ -96,9 +105,9 @@ function ResetSteps({
 		<div className="flex flex-col gap-2 text-sm" data-testid="reset-state">
 			<div className="flex flex-wrap items-center gap-2">
 				<span className="font-medium">Last Reset</span>
-				<Badge kind={PHASE_TONE[view.phase]} testId="reset-phase">
+				<StatusBadge kind={PHASE_TONE[view.phase]} testId="reset-phase">
 					{PHASE_WORDS[view.phase]}
-				</Badge>
+				</StatusBadge>
 				{view.by ? (
 					<span className="text-muted-foreground">
 						started from {BY_WORDS[view.by]}
@@ -181,7 +190,7 @@ function ResetDialog({ slug, disabled }: { slug: string; disabled: boolean }) {
 		},
 	});
 	return (
-		<AlertDialog.Root
+		<AlertDialog
 			open={open}
 			onOpenChange={(next) => {
 				setOpen(next);
@@ -191,54 +200,47 @@ function ResetDialog({ slug, disabled }: { slug: string; disabled: boolean }) {
 				}
 			}}
 		>
-			<AlertDialog.Trigger asChild>
-				<Button variant="outline" size="sm" disabled={disabled}>
-					Reset
-				</Button>
-			</AlertDialog.Trigger>
-			<AlertDialog.Portal>
-				<AlertDialog.Overlay className="fixed inset-0 z-40 bg-black/50" />
-				<AlertDialog.Content className="fixed top-1/2 left-1/2 z-50 flex w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-lg border bg-background p-5 shadow-lg">
-					<AlertDialog.Title className="text-base font-semibold">
-						Reset {slug}?
-					</AlertDialog.Title>
-					<AlertDialog.Description className="text-sm text-muted-foreground">
+			<AlertDialogTrigger
+				render={<Button variant="outline" size="sm" disabled={disabled} />}
+			>
+				Reset
+			</AlertDialogTrigger>
+			<AlertDialogContent className="data-[size=default]:sm:max-w-lg">
+				<AlertDialogHeader>
+					<AlertDialogTitle>Reset {slug}?</AlertDialogTitle>
+					<AlertDialogDescription>
 						Home Assistant on this Box is wiped: its configuration, history,
 						add-ons and the backups on the Box. Backups in the store stay. The
 						Box provisions Home Assistant again with the Site's own logins.
-					</AlertDialog.Description>
-					<form
-						className="flex flex-col gap-3"
-						onSubmit={(event) => {
-							event.preventDefault();
-							if (typed === slug) reset.mutate();
-						}}
-					>
-						<Input
-							aria-label="Type the slug to confirm the Reset"
-							placeholder={`Type ${slug} to confirm`}
-							value={typed}
-							onChange={(event) => setTyped(event.target.value)}
-							autoComplete="off"
-						/>
-						<ErrorNote error={reset.error} />
-						<div className="flex justify-end gap-2">
-							<AlertDialog.Cancel asChild>
-								<Button type="button" variant="outline">
-									Cancel
-								</Button>
-							</AlertDialog.Cancel>
-							<Button
-								type="submit"
-								variant="destructive"
-								disabled={typed !== slug || reset.isPending}
-							>
-								Reset {slug}
-							</Button>
-						</div>
-					</form>
-				</AlertDialog.Content>
-			</AlertDialog.Portal>
-		</AlertDialog.Root>
+					</AlertDialogDescription>
+				</AlertDialogHeader>
+				<form
+					className="flex flex-col gap-3"
+					onSubmit={(event) => {
+						event.preventDefault();
+						if (typed === slug) reset.mutate();
+					}}
+				>
+					<Input
+						aria-label="Type the slug to confirm the Reset"
+						placeholder={`Type ${slug} to confirm`}
+						value={typed}
+						onChange={(event) => setTyped(event.target.value)}
+						autoComplete="off"
+					/>
+					<ErrorNote error={reset.error} />
+					<AlertDialogFooter>
+						<AlertDialogCancel type="button">Cancel</AlertDialogCancel>
+						<Button
+							type="submit"
+							variant="destructive"
+							disabled={typed !== slug || reset.isPending}
+						>
+							Reset {slug}
+						</Button>
+					</AlertDialogFooter>
+				</form>
+			</AlertDialogContent>
+		</AlertDialog>
 	);
 }

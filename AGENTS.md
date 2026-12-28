@@ -330,6 +330,31 @@ together:
 - This repo is public: no client names, client domains, addresses or
   credentials in code, tests or commits.
 
+## Pages and components come from `@viktorbarzin/ui`
+
+The look is shared: `@viktorbarzin/ui` holds the stock shadcn components (on
+Base UI), the theme with light and dark modes and the App shell. Its README
+lists every export.
+
+- **Library first.** `src/routes/_fleet.tsx` wraps the fleet pages in
+  `AppShell`; add a page to the navigation in `NAV` there (at most five
+  items show in the phone tab bar; the rest set `phone: false` and are in
+  the phone Menu). Links into the app go through `AppLink`
+  (`src/components/app-link.tsx`).
+- **Own components only for the fleet.** `src/components/` holds what the
+  library has nothing like (Stage timeline, StatusBadge, FormField). Never
+  copy a library component to change it: a missing component or a fix
+  belongs in the library, in app-stack.
+- **Colours only through the theme.** Markup uses theme colours
+  (`bg-primary`, `text-muted-foreground`) and the fleet's own variables from
+  `src/theme.css` (`ok`, `busy`, `waiting`, `role-*`), never `bg-red-500` or
+  `#fff`. `src/theme.css` is the one file where colour values are allowed.
+- `bun run check` runs `ui-guard` after Biome. It fails on a local copy of a
+  library component and on a fixed colour, and names the file and line.
+- The colour mode (light, dark or the device's) is the library's: the
+  inline script in `__root.tsx` applies the stored choice before the first
+  paint, and `ModeSwitch` in the sidebar footer changes it.
+
 ## Load the TanStack skills before you write Start or Router code
 
 TanStack ships agent skills inside its npm packages (TanStack Intent), written

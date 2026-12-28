@@ -5,6 +5,7 @@ import {
 	addUser,
 	call,
 	collectErrors,
+	openMenu,
 	seedSite,
 	signedInPage,
 	storedRequests,
@@ -63,10 +64,11 @@ test("on a phone a long email sits in the Menu and fits the screen", async ({
 }) => {
 	const email = "a-long-fleet-admin-name@example.com";
 	await addUser(email, [app.adminsGroup]);
-	const page = await signedInPage(browser, email);
-	await page.setViewportSize({ width: 390, height: 800 });
-	await page.getByRole("button", { name: "Menu" }).click();
-	const user = page.getByTestId("menu").getByText(email);
+	const page = await signedInPage(browser, email, "/", {
+		viewport: { width: 390, height: 800 },
+	});
+	const user = (await openMenu(page)).getByTestId("username");
+	await expect(user).toHaveText(email);
 	await expect(user).toBeVisible();
 	const name = await user.boundingBox();
 	if (!name) throw new Error("menu not laid out");

@@ -222,3 +222,39 @@ export async function seedBackupStatus(rows: SeedBackupRow[]): Promise<void> {
 export async function openRarelyNeeded(page: Page): Promise<void> {
 	await page.getByTestId("rarely-needed").locator("summary").click();
 }
+
+/** Picks Light, Dark or Device in the colour mode menu (the library's ModeSwitch). */
+export async function pickColourMode(
+	page: Page,
+	mode: "Light" | "Dark" | "Device",
+): Promise<void> {
+	await page.getByRole("button", { name: "Colour mode" }).click();
+	await page.getByRole("menuitemradio", { name: mode }).click();
+	await page.keyboard.press("Escape");
+}
+
+/** The desktop sidebar (the library's AppShell). */
+export function sidebar(page: Page) {
+	return page.locator('[data-slot="sidebar"]');
+}
+
+/**
+ * Opens the phone Menu (the sidebar as a sheet) once React has hydrated the
+ * button: a tap before that is lost, and the sidebar learns it is on a phone
+ * only after hydration.
+ */
+export async function openMenu(page: Page) {
+	const button = page.getByRole("button", { name: "Menu" });
+	await button.waitFor();
+	await page.waitForFunction(() => {
+		const trigger = document.querySelector('[data-sidebar="trigger"]');
+		return (
+			trigger !== null &&
+			Object.keys(trigger).some((key) => key.startsWith("__reactProps"))
+		);
+	});
+	await button.click();
+	const menu = page.getByRole("dialog");
+	await menu.waitFor();
+	return menu;
+}

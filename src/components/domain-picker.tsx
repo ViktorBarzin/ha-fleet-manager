@@ -2,8 +2,9 @@
  * The domain fields: one Box's domain (its page, Enroll) and the fleet
  * default (Domains). Client safe.
  */
-import { Field } from "#/components/fleet";
-import { Input } from "#/components/ui/input";
+
+import { Input } from "@viktorbarzin/ui";
+import { FormField } from "#/components/fleet";
 import {
 	ACTIVE,
 	boxHostname,
@@ -45,7 +46,7 @@ function PrefixField({
 }) {
 	const ok = HOST_PREFIX_RE.test(value);
 	return (
-		<Field
+		<FormField
 			id="host_prefix"
 			label="Host prefix"
 			hint={hint}
@@ -57,7 +58,7 @@ function PrefixField({
 				aria-invalid={!ok}
 				onChange={(e) => onChange(e.target.value.trim())}
 			/>
-		</Field>
+		</FormField>
 	);
 }
 
@@ -92,7 +93,7 @@ export function BoxDomainFields({
 	const shown = boxHostname(value, fleetDefault, slug || SITE_PLACEHOLDER);
 	return (
 		<>
-			<Field id="domain" label="Domain">
+			<FormField id="domain" label="Domain">
 				<select
 					id="domain"
 					value={value?.domain ?? FOLLOW}
@@ -120,7 +121,7 @@ export function BoxDomainFields({
 						</option>
 					)}
 				</select>
-			</Field>
+			</FormField>
 			{value === null ? null : (
 				<PrefixField
 					value={value.host_prefix}
@@ -155,7 +156,7 @@ export function DefaultDomainFields({
 }) {
 	return (
 		<>
-			<Field id="domain" label="Domain">
+			<FormField id="domain" label="Domain">
 				<select
 					id="domain"
 					value={value.domain}
@@ -177,7 +178,7 @@ export function DefaultDomainFields({
 						</option>
 					))}
 				</select>
-			</Field>
+			</FormField>
 			<PrefixField
 				value={value.host_prefix}
 				hint="Optional. Put before the site name, for example fleet-"

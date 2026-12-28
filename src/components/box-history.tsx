@@ -5,10 +5,9 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
+import { Button } from "@viktorbarzin/ui";
 import { type ReactNode, useState } from "react";
-
-import { Badge, ErrorNote, Section, When } from "#/components/fleet";
-import { Button } from "#/components/ui/button";
+import { ErrorNote, Section, StatusBadge, When } from "#/components/fleet";
 import { type BlockedDevice, eventDetail, HISTORY_GAP_KIND } from "#/lib/fleet";
 import {
 	blockReason,
@@ -124,9 +123,9 @@ export function NeverBlocked({
 				{view.exempt.map((entry) => (
 					<li key={entry.address} className="flex flex-wrap items-center gap-3">
 						<code>{entry.address}</code>
-						<Badge kind={entry.state === "exempt" ? "good" : "busy"}>
+						<StatusBadge kind={entry.state === "exempt" ? "good" : "busy"}>
 							{EXEMPT_WORDS[entry.state]}
-						</Badge>
+						</StatusBadge>
 						<Button
 							variant="outline"
 							size="sm"

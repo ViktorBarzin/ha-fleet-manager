@@ -1,0 +1,54 @@
+/*
+ * The fleet's own colours on top of the library's neutral theme. Each one
+ * means something on the pages, so it is a variable here and a Tailwind
+ * colour through @theme (bg-ok, text-busy/15, fill-role-box, ...):
+ *
+ *   ok, busy, waiting: a state that is fine, in progress, or waiting on a
+ *   person (badges, Stage dots, the install bar). A problem is the theme's
+ *   destructive colour.
+ *   role-*: who does a step on the How it works page.
+ *
+ * The dark values go in both dark blocks: the first is a person's dark
+ * choice, the second a dark device with no choice.
+ */
+:root {
+	--ok: oklch(0.508 0.118 165.612);
+	--busy: oklch(0.555 0.163 48.998);
+	--waiting: oklch(0.5 0.134 242.749);
+	--role-admin: oklch(0.491 0.27 292.581);
+	--role-installer: oklch(0.5 0.134 242.749);
+	--role-box: oklch(0.555 0.163 48.998);
+	--role-worker: oklch(0.508 0.118 165.612);
+}
+
+:root[data-theme="dark"] {
+	--ok: oklch(0.765 0.177 163.223);
+	--busy: oklch(0.828 0.189 84.429);
+	--waiting: oklch(0.746 0.16 232.661);
+	--role-admin: oklch(0.702 0.183 293.541);
+	--role-installer: oklch(0.746 0.16 232.661);
+	--role-box: oklch(0.828 0.189 84.429);
+	--role-worker: oklch(0.765 0.177 163.223);
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme]) {
+		--ok: oklch(0.765 0.177 163.223);
+		--busy: oklch(0.828 0.189 84.429);
+		--waiting: oklch(0.746 0.16 232.661);
+		--role-admin: oklch(0.702 0.183 293.541);
+		--role-installer: oklch(0.746 0.16 232.661);
+		--role-box: oklch(0.828 0.189 84.429);
+		--role-worker: oklch(0.765 0.177 163.223);
+	}
+}
+
+@theme inline {
+	--color-ok: var(--ok);
+	--color-busy: var(--busy);
+	--color-waiting: var(--waiting);
+	--color-role-admin: var(--role-admin);
+	--color-role-installer: var(--role-installer);
+	--color-role-box: var(--role-box);
+	--color-role-worker: var(--role-worker);
+}

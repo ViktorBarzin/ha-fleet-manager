@@ -25,7 +25,7 @@ function jpeg(
 	const context = canvas.getContext("2d");
 	if (!context) return Promise.reject(new Error(UNREADABLE));
 	// JPEG has no transparency: a transparent PNG gets a white ground, not black.
-	context.fillStyle = "#fff";
+	context.fillStyle = "white";
 	context.fillRect(0, 0, size.width, size.height);
 	context.imageSmoothingQuality = "high";
 	context.drawImage(bitmap, 0, 0, size.width, size.height);

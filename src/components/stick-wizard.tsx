@@ -1,8 +1,6 @@
 import { Link } from "@tanstack/react-router";
+import { Button, Input } from "@viktorbarzin/ui";
 import { type ReactNode, useEffect, useId, useState } from "react";
-
-import { Button } from "#/components/ui/button";
-import { Input } from "#/components/ui/input";
 import {
 	STICK_IMAGE,
 	type StickDirectory,

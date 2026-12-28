@@ -17,7 +17,7 @@ function BasePage() {
 		queryFn: () => getGolden(),
 	});
 	return (
-		<main className="flex flex-col gap-4">
+		<div className="flex flex-col gap-4">
 			<h2 className="text-lg font-semibold">Template</h2>
 			<Section title="Current template">
 				{golden.isPending ? (
@@ -83,6 +83,6 @@ function BasePage() {
 					worker's next read of the store, within 10 minutes.
 				</p>
 			</Section>
-		</main>
+		</div>
 	);
 }

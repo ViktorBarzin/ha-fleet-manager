@@ -9,7 +9,7 @@ export const Route = createFileRoute("/_fleet/stick")({
 
 function StickPage() {
 	return (
-		<main className="flex flex-col gap-4">
+		<div className="flex flex-col gap-4">
 			<div className="max-w-2xl">
 				<h2 className="text-lg font-semibold">USB stick</h2>
 				<p className="text-sm text-muted-foreground">
@@ -69,6 +69,6 @@ function StickPage() {
 					onto the Box's own disk, which is why the stick is needed only once.
 				</p>
 			</details>
-		</main>
+		</div>
 	);
 }

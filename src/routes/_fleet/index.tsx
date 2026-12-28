@@ -1,8 +1,8 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
+import { Button } from "@viktorbarzin/ui";
 import type { MouseEvent } from "react";
-
 import { app } from "#/app.config";
 import {
 	BoxWarnings,
@@ -13,7 +13,6 @@ import {
 } from "#/components/fleet";
 import { SiteThumb } from "#/components/site-photo";
 import { StageCell } from "#/components/stages";
-import { Button } from "#/components/ui/button";
 import { APPLY_HINT, type SiteStatus, shortRelease } from "#/lib/fleet";
 import { fleetRows, type Row } from "#/lib/fleet-rows";
 import { fleetKeys } from "#/lib/query-keys";
@@ -90,7 +89,7 @@ function FleetPage() {
 	const rows = fleet.data ? rowsOf(fleet.data, new Date()) : [];
 
 	return (
-		<main className="flex flex-col gap-4">
+		<div className="flex flex-col gap-4">
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<div>
 					<h2 className="text-lg font-semibold">Fleet</h2>
@@ -240,7 +239,7 @@ function FleetPage() {
 					</div>
 				</>
 			)}
-		</main>
+		</div>
 	);
 }
 
