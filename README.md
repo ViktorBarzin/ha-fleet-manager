@@ -34,11 +34,9 @@ read `_recovery`, Vault's 403 shows as a message on the Site page. The worker ho
 | Template `/base` | the current golden backup (the UI says template) as the worker last read it from the store: SHA-256, size, when it was made, when it was saved and by whom; "not read yet" before the worker's first read; and the `homelab fleet golden save <file>` command that replaces it |
 | USB stick `/stick` | a wizard, one question or command per screen: is the stick FAT32; if not, which computer (this browser's OS offered first, from its user agent), then find the stick and format it with a command that checks the disk is on USB (`src/lib/stick-commands.ts`); then Write to stick, which in Chrome or Edge copies the image's files onto the stick and reads them back. Other browsers get the image to download for Etcher. Under the wizard, what the Installer does at the Box: BIOS AC Recovery to Power On, POST Behavior to Continue on Warnings, and a line of at least 50 Mbit/s for the install |
 
-The pages sit in the shared App shell from `@viktorbarzin/ui`: a sidebar
-on desktop, and on a phone a tab bar with Fleet, Add Site, Domains, History
-and Template plus a Menu that opens every page, the colour mode and the
-account. The app follows the device's light or dark mode until a person
-picks Light, Dark or Device in the colour mode menu; the choice is kept per
+The header shows every page; on a phone the pages, the colour mode and the
+account sit behind a Menu button. The app follows the device's light or
+dark mode until a person picks Light, Dark or Device in the colour mode menu; the choice is kept per
 browser, and the library's head script applies it before the first paint.
 Components and the theme come from the library (`ui-guard` in `bun run
 check` rejects local copies and fixed colours); the fleet's status and role

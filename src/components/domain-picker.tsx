@@ -20,8 +20,15 @@ import {
 	HOST_PREFIX_RE,
 } from "#/lib/fleet";
 
+/**
+ * The library Input's classes on a native select. The selects stay native:
+ * the library's Select is a Base UI popup, which would change how the
+ * Domain and Profile fields behave, and @viktorbarzin/ui 0.1.0 has no
+ * NativeSelect (reported upstream as a library gap). This copy goes when the
+ * library ships one; select-class.test.tsx fails if Input's classes change.
+ */
 export const SELECT_CLASS =
-	"h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-base shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm";
+	"h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 text-base transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40";
 
 const PREFIX_ERROR =
 	"letters, digits and dashes, starting with a letter or digit";

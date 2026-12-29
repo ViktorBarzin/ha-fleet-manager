@@ -48,7 +48,8 @@ function Root() {
 /**
  * colorModeScript sets the remembered light or dark mode on <html> before
  * the first paint (mode.no-flash); suppressHydrationWarning is for that
- * attribute. The fleet pages' AppShell renders the one Toaster.
+ * attribute. The pages carry data-app-root; the app shows no toasts, so
+ * it renders no Toaster.
  */
 function RootDocument({ children }: { children: ReactNode }) {
 	return (

@@ -1,32 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
 	createFileRoute,
+	Link,
 	Outlet,
 	redirect,
-	useLocation,
 } from "@tanstack/react-router";
 import { useRealtimeInvalidation } from "@viktorbarzin/realtime/react";
-import {
-	buttonVariants,
-	cn,
-	SidebarTrigger,
-	useSidebar,
-} from "@viktorbarzin/ui";
+import { Button, buttonVariants, cn } from "@viktorbarzin/ui";
 import { ModeSwitch } from "@viktorbarzin/ui/mode";
-import { AppShell, type NavItem } from "@viktorbarzin/ui/shell";
-import {
-	BookOpenIcon,
-	FileArchiveIcon,
-	GlobeIcon,
-	HistoryIcon,
-	PlusIcon,
-	ServerIcon,
-	UsbIcon,
-} from "lucide-react";
-import { useEffect } from "react";
+import { MenuIcon, XIcon } from "lucide-react";
+import { useState } from "react";
 
 import { app } from "#/app.config";
-import { AppLink } from "#/components/app-link";
 import { getAccessStatus, type PageAccess } from "#/server/access.functions";
 
 /**
@@ -45,34 +30,21 @@ export const Route = createFileRoute("/_fleet")({
 	component: FleetLayout,
 });
 
-/**
- * The fleet's pages: one list for the desktop sidebar and the phone tab bar.
- * The tab bar holds five; the rest are in the phone's Menu (the sidebar).
- */
-const NAV: Omit<NavItem, "active">[] = [
-	{ to: "/", label: "Fleet", icon: ServerIcon },
-	{ to: "/enroll", label: "Add Site", icon: PlusIcon },
-	{ to: "/connections", label: "Domains", icon: GlobeIcon },
-	{ to: "/history", label: "History", icon: HistoryIcon },
-	{ to: "/base", label: "Template", icon: FileArchiveIcon },
-	{ to: "/stick", label: "USB stick", icon: UsbIcon, phone: false },
-	{ to: "/how", label: "How it works", icon: BookOpenIcon, phone: false },
-];
-
-function navItems(pathname: string): NavItem[] {
-	return NAV.map((item) => ({
-		...item,
-		active:
-			item.to === "/"
-				? pathname === "/"
-				: pathname === item.to || pathname.startsWith(`${item.to}/`),
-	}));
-}
+const NAV = [
+	{ to: "/", label: "Fleet" },
+	{ to: "/enroll", label: "Add Site" },
+	{ to: "/connections", label: "Domains" },
+	{ to: "/history", label: "History" },
+	{ to: "/base", label: "Template" },
+	{ to: "/stick", label: "USB stick" },
+	{ to: "/how", label: "How it works" },
+] as const;
 
 function FleetLayout() {
 	const status = Route.useLoaderData();
 	const queryClient = useQueryClient();
-	const { pathname } = useLocation();
+	// Phones get the page links behind a Menu button; wider screens see them.
+	const [menuOpen, setMenuOpen] = useState(false);
 	// The worker's writes arrive over SSE; with realtime off the lists poll.
 	useRealtimeInvalidation({
 		queryClient,
@@ -95,62 +67,98 @@ function FleetLayout() {
 			</main>
 		);
 	return (
-		<AppShell
-			appName={app.displayName}
-			nav={navItems(pathname)}
-			LinkComponent={AppLink}
-			sidebarFooter={<Account status={status} />}
+		<div
+			data-app-root=""
+			className="mx-auto flex min-h-dvh max-w-6xl flex-col gap-5 p-4 sm:p-6"
 		>
-			<PhoneBar pathname={pathname} />
-			<div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-4 md:p-6">
-				<Outlet />
-			</div>
-		</AppShell>
+			<header className="border-b pb-3">
+				<div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+					<div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
+						<h1 className="text-xl font-semibold">{app.displayName}</h1>
+						<nav className="hidden flex-wrap gap-4 text-sm md:flex">
+							<NavLinks />
+						</nav>
+					</div>
+					<span className="hidden min-w-0 items-center gap-3 text-sm text-muted-foreground md:flex">
+						<Account status={status} testId="username" />
+					</span>
+					<Button
+						variant="outline"
+						size="sm"
+						className="md:hidden"
+						aria-expanded={menuOpen}
+						onClick={() => setMenuOpen((open) => !open)}
+					>
+						{menuOpen ? (
+							<XIcon aria-hidden="true" />
+						) : (
+							<MenuIcon aria-hidden="true" />
+						)}
+						Menu
+					</Button>
+				</div>
+				{menuOpen ? (
+					<div
+						className="mt-3 flex flex-col gap-1 md:hidden"
+						data-testid="menu"
+					>
+						<nav className="flex flex-col text-base">
+							<NavLinks onPick={() => setMenuOpen(false)} block />
+						</nav>
+						<span className="mt-2 flex min-w-0 flex-wrap items-center gap-3 border-t pt-3 text-sm text-muted-foreground">
+							<Account status={status} />
+						</span>
+					</div>
+				) : null}
+			</header>
+			<Outlet />
+		</div>
 	);
 }
 
-/**
- * Phones: the app's name and a Menu button that opens the sidebar with
- * every page, the colour mode and the account. It closes after a pick.
- */
-function PhoneBar({ pathname }: { pathname: string }) {
-	const { setOpenMobile } = useSidebar();
-	// biome-ignore lint/correctness/useExhaustiveDependencies: close on every new page
-	useEffect(() => setOpenMobile(false), [pathname, setOpenMobile]);
-	return (
-		<div className="flex items-center justify-between gap-3 border-b px-4 py-2 md:hidden">
-			<span className="truncate font-semibold">{app.displayName}</span>
-			<SidebarTrigger aria-label="Menu" className="size-11" />
-		</div>
-	);
+function NavLinks({
+	onPick,
+	block = false,
+}: {
+	onPick?: () => void;
+	block?: boolean;
+}) {
+	return NAV.map((item) => (
+		<Link
+			key={item.to}
+			to={item.to}
+			onClick={onPick}
+			className={cn(
+				"text-muted-foreground hover:text-foreground",
+				block && "rounded-md px-2 py-2.5 hover:bg-muted",
+			)}
+			activeProps={{ className: "font-medium text-foreground" }}
+			activeOptions={{ exact: item.to === "/" }}
+		>
+			{item.label}
+		</Link>
+	));
 }
 
 /** The colour mode, who is signed in and the way out. */
 function Account({
 	status,
+	testId,
 }: {
 	status: Pick<PageAccess, "username" | "signOutUrl">;
+	testId?: string;
 }) {
 	return (
-		<div className="flex min-w-0 flex-col gap-2 text-sm group-data-[collapsible=icon]:items-center">
+		<>
 			<ModeSwitch />
-			<span
-				className="px-2 break-all text-muted-foreground group-data-[collapsible=icon]:hidden"
-				data-testid="username"
-			>
+			<span className="break-all" data-testid={testId}>
 				{status.username}
 			</span>
 			{status.signOutUrl ? (
-				<a
-					className={cn(
-						buttonVariants({ variant: "outline", size: "sm" }),
-						"max-md:min-h-11 group-data-[collapsible=icon]:hidden",
-					)}
-					href={status.signOutUrl}
-				>
+				<a className="underline" href={status.signOutUrl}>
 					Sign out
 				</a>
 			) : null}
-		</div>
+		</>
 	);
 }

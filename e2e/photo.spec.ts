@@ -8,7 +8,6 @@ import {
 	pickColourMode,
 	seedSite,
 	shot,
-	sidebar,
 	signedInPage,
 	storedPhotos,
 } from "./fixtures";
@@ -215,7 +214,10 @@ test("photo.fleet-thumbnail: the Fleet list starts each row with the thumbnail o
 	const errors = collectErrors(page);
 	await addPhoto(page, 2000, 1000, RED);
 
-	await sidebar(page).getByRole("link", { name: "Fleet", exact: true }).click();
+	await page
+		.getByRole("navigation")
+		.getByRole("link", { name: "Fleet", exact: true })
+		.click();
 	const withPhoto = page.getByTestId("site").filter({ hasText: "site-1" });
 	const without = page.getByTestId("site").filter({ hasText: "site-2" });
 	const thumb = withPhoto.getByTestId("site-thumb");
@@ -388,7 +390,10 @@ test("photo.one-per-site: a Planned Site takes a photo on its page, and keeps it
 	await addPhoto(page, 1200, 900, RED);
 	await pickColourMode(page, "Dark");
 	await shot(page, "photo-planned-site-dark");
-	await sidebar(page).getByRole("link", { name: "Fleet", exact: true }).click();
+	await page
+		.getByRole("navigation")
+		.getByRole("link", { name: "Fleet", exact: true })
+		.click();
 	await expect(
 		page
 			.getByTestId("site")

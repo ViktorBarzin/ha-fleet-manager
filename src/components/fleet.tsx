@@ -1,6 +1,16 @@
 /** Small pieces the fleet pages share. Client-safe. */
 import { Link } from "@tanstack/react-router";
-import { Badge, Field, FieldDescription, FieldLabel } from "@viktorbarzin/ui";
+import {
+	Badge,
+	Card,
+	CardAction,
+	CardContent,
+	CardHeader,
+	CardTitle,
+	Field,
+	FieldDescription,
+	FieldLabel,
+} from "@viktorbarzin/ui";
 import type { ReactNode } from "react";
 import { boxWarnings, type RequestState, type RunStatus } from "#/lib/fleet";
 
@@ -101,13 +111,15 @@ export function Section({
 	actions?: ReactNode;
 }) {
 	return (
-		<section className="flex flex-col gap-3 rounded-lg border p-4">
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<h2 className="text-base font-semibold">{title}</h2>
-				{actions}
-			</div>
-			{children}
-		</section>
+		<Card>
+			<CardHeader>
+				<CardTitle>
+					<h2>{title}</h2>
+				</CardTitle>
+				{actions ? <CardAction>{actions}</CardAction> : null}
+			</CardHeader>
+			<CardContent className="flex flex-col gap-3">{children}</CardContent>
+		</Card>
 	);
 }
 

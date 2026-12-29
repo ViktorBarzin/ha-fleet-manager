@@ -333,14 +333,13 @@ together:
 ## Pages and components come from `@viktorbarzin/ui`
 
 The look is shared: `@viktorbarzin/ui` holds the stock shadcn components (on
-Base UI), the theme with light and dark modes and the App shell. Its README
-lists every export.
+Base UI) and the theme with light and dark modes. Its README lists every
+export.
 
-- **Library first.** `src/routes/_fleet.tsx` wraps the fleet pages in
-  `AppShell`; add a page to the navigation in `NAV` there (at most five
-  items show in the phone tab bar; the rest set `phone: false` and are in
-  the phone Menu). Links into the app go through `AppLink`
-  (`src/components/app-link.tsx`).
+- **Library first.** The fleet keeps its own header in
+  `src/routes/_fleet.tsx` (page links in a row on desktop, behind a Menu
+  button on a phone), built from library components; it is not on the
+  library's App shell. Add a page to the navigation in `NAV` there.
 - **Own components only for the fleet.** `src/components/` holds what the
   library has nothing like (Stage timeline, StatusBadge, FormField). Never
   copy a library component to change it: a missing component or a fix
@@ -353,7 +352,7 @@ lists every export.
   library component and on a fixed colour, and names the file and line.
 - The colour mode (light, dark or the device's) is the library's: the
   inline script in `__root.tsx` applies the stored choice before the first
-  paint, and `ModeSwitch` in the sidebar footer changes it.
+  paint, and `ModeSwitch` in the header (the Menu on a phone) changes it.
 
 ## Load the TanStack skills before you write Start or Router code
 

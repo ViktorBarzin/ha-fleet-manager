@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CLIENT_ID_HEADER, clientId } from "@viktorbarzin/realtime/client";
-import { Button, Input } from "@viktorbarzin/ui";
+import { Button, Input, Textarea } from "@viktorbarzin/ui";
 import { type FormEvent, useState } from "react";
 import { BoxDomainFields } from "#/components/domain-picker";
 import { ErrorNote, FormField, Section } from "#/components/fleet";
@@ -154,13 +154,12 @@ function EnrollPage() {
 						hint={`Where the Site is; private. At most ${MAX_LOCATION} characters.`}
 						error={errors.location}
 					>
-						<textarea
+						<Textarea
 							id="location"
 							value={form.location}
 							maxLength={MAX_LOCATION}
 							rows={2}
 							onChange={(e) => set("location", e.target.value)}
-							className="rounded-md border border-input bg-transparent px-3 py-1.5 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
 						/>
 					</FormField>
 					<FormField id="timezone" label="Time zone" error={errors.timezone}>

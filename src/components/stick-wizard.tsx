@@ -1,5 +1,13 @@
 import { Link } from "@tanstack/react-router";
-import { Button, Input } from "@viktorbarzin/ui";
+import {
+	Button,
+	CardContent,
+	CardFooter,
+	CardHeader,
+	CardTitle,
+	Input,
+	Card as LibraryCard,
+} from "@viktorbarzin/ui";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import {
 	STICK_IMAGE,
@@ -375,16 +383,20 @@ function Card({
 	aside?: ReactNode;
 }) {
 	return (
-		<section className="flex max-w-2xl flex-col gap-4 rounded-lg border p-5">
-			<h3 className="text-base font-semibold">{title}</h3>
-			<div className="flex flex-col gap-3 text-sm">{children}</div>
+		<LibraryCard className="max-w-2xl">
+			<CardHeader>
+				<CardTitle>
+					<h3>{title}</h3>
+				</CardTitle>
+			</CardHeader>
+			<CardContent className="flex flex-col gap-3">{children}</CardContent>
 			{actions || aside ? (
-				<div className="flex flex-wrap items-center gap-3">
+				<CardFooter className="flex-wrap gap-3">
 					{actions}
 					{aside ? <span className="ml-auto">{aside}</span> : null}
-				</div>
+				</CardFooter>
 			) : null}
-		</section>
+		</LibraryCard>
 	);
 }
 
