@@ -8,17 +8,20 @@
  *   destructive colour.
  *   role-*: who does a step on the How it works page.
  *
+ * ok and busy in light mode are Tailwind's 800 shades (emerald, amber):
+ * 12px badge text on its 15% tint must stay above 4.5:1 on a white card.
+ *
  * The dark values go in both dark blocks: the first is a person's dark
  * choice, the second a dark device with no choice.
  */
 :root {
-	--ok: oklch(0.508 0.118 165.612);
-	--busy: oklch(0.555 0.163 48.998);
+	--ok: oklch(0.432 0.095 166.913);
+	--busy: oklch(0.473 0.137 46.201);
 	--waiting: oklch(0.5 0.134 242.749);
 	--role-admin: oklch(0.491 0.27 292.581);
 	--role-installer: oklch(0.5 0.134 242.749);
-	--role-box: oklch(0.555 0.163 48.998);
-	--role-worker: oklch(0.508 0.118 165.612);
+	--role-box: oklch(0.473 0.137 46.201);
+	--role-worker: oklch(0.432 0.095 166.913);
 }
 
 :root[data-theme="dark"] {

@@ -111,7 +111,9 @@ function FleetLayout() {
 					</div>
 				) : null}
 			</header>
-			<Outlet />
+			<main>
+				<Outlet />
+			</main>
 		</div>
 	);
 }
