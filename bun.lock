@@ -14,7 +14,7 @@
         "@tanstack/react-router": "1.170.44",
         "@tanstack/react-router-ssr-query": "1.167.3",
         "@tanstack/react-start": "1.169.1",
-        "@viktorbarzin/auth": "^1.1.1",
+        "@viktorbarzin/auth": "^2",
         "@viktorbarzin/log": "^1.1.0",
         "@viktorbarzin/metrics": "^1.0.0",
         "@viktorbarzin/oidc-token": "^1.0.0",
@@ -528,7 +528,7 @@
 
     "@types/ws": ["@types/ws@8.18.2", "", { "dependencies": { "@types/node": "*" } }, "sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w=="],
 
-    "@viktorbarzin/auth": ["@viktorbarzin/auth@1.1.1", "https://forgejo.viktorbarzin.me/api/packages/viktor/npm/%40viktorbarzin%2Fauth/-/1.1.1/auth-1.1.1.tgz", { "dependencies": { "jose": "^6.2.12" }, "peerDependencies": { "@viktorbarzin/log": "^1.0.0", "@viktorbarzin/metrics": "^1.0.0", "@viktorbarzin/oidc-token": "^1.0.0", "@viktorbarzin/runtime": "^1.0.0", "better-auth": ">=1.7.7 <1.8.0", "drizzle-orm": "^0.45.0", "prom-client": "^15.1.0" } }, "sha512-CE4ftKiXBbCAgxC2hOLa/dxjrdOd/We1xFU3iO9jb+qrxEuvC1zhQelNsBZwQy76DHiO1qH7VvBbxLTjT0rAqg=="],
+    "@viktorbarzin/auth": ["@viktorbarzin/auth@2.0.0", "https://forgejo.viktorbarzin.me/api/packages/viktor/npm/%40viktorbarzin%2Fauth/-/2.0.0/auth-2.0.0.tgz", { "dependencies": { "jose": "^6.2.12" }, "peerDependencies": { "@viktorbarzin/log": "^1.0.0", "@viktorbarzin/metrics": "^1.0.0", "@viktorbarzin/oidc-token": "^1.0.0", "@viktorbarzin/runtime": "^1.0.0", "better-auth": ">=1.7.7 <1.8.0", "drizzle-orm": "^0.45.0", "prom-client": "^15.1.0" } }, "sha512-ILIwlO+ULj5dZNFB9HR6+eEevSvW1PnPn0EerDFySo0GbShR8cz7BHYldGM+NozZCaMQTPEdShJe8UR/gPYG2Q=="],
 
     "@viktorbarzin/log": ["@viktorbarzin/log@1.1.0", "https://forgejo.viktorbarzin.me/api/packages/viktor/npm/%40viktorbarzin%2Flog/-/1.1.0/log-1.1.0.tgz", {}, "sha512-4wfPHOFhIfCWsJNBGFqGocfQ7+b9pwzRDHyBDHAIuBz58bUY+RZtYvDpIjuvndy62gVqf44rA3Lgtgc+t1yLMA=="],
 
