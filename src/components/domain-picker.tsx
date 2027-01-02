@@ -3,7 +3,7 @@
  * default (Domains). Client safe.
  */
 
-import { Input } from "@viktorbarzin/ui";
+import { Input, NativeSelect, NativeSelectOption } from "@viktorbarzin/ui";
 import { FormField } from "#/components/fleet";
 import {
 	ACTIVE,
@@ -19,16 +19,6 @@ import {
 	type DomainChoice,
 	HOST_PREFIX_RE,
 } from "#/lib/fleet";
-
-/**
- * The library Input's classes on a native select. The selects stay native:
- * the library's Select is a Base UI popup, which would change how the
- * Domain and Profile fields behave, and @viktorbarzin/ui 0.1.0 has no
- * NativeSelect (reported upstream as a library gap). This copy goes when the
- * library ships one; select-class.test.tsx fails if Input's classes change.
- */
-export const SELECT_CLASS =
-	"h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 text-base transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40";
 
 const PREFIX_ERROR =
 	"letters, digits and dashes, starting with a letter or digit";
@@ -101,7 +91,7 @@ export function BoxDomainFields({
 	return (
 		<>
 			<FormField id="domain" label="Domain">
-				<select
+				<NativeSelect
 					id="domain"
 					value={value?.domain ?? FOLLOW}
 					onChange={(e) =>
@@ -114,20 +104,22 @@ export function BoxDomainFields({
 									},
 						)
 					}
-					className={SELECT_CLASS}
+					className="w-full"
 				>
-					<option value={FOLLOW}>{defaultOptionLabel(fleetDefault)}</option>
+					<NativeSelectOption value={FOLLOW}>
+						{defaultOptionLabel(fleetDefault)}
+					</NativeSelectOption>
 					{active.map((zone) => (
-						<option key={zone.domain} value={zone.domain}>
+						<NativeSelectOption key={zone.domain} value={zone.domain}>
 							{zone.domain}
-						</option>
+						</NativeSelectOption>
 					))}
 					{stale === null ? null : (
-						<option value={stale} disabled>
+						<NativeSelectOption value={stale} disabled>
 							{staleZone ? domainLabel(staleZone) : `${stale} (not listed)`}
-						</option>
+						</NativeSelectOption>
 					)}
-				</select>
+				</NativeSelect>
 			</FormField>
 			{value === null ? null : (
 				<PrefixField
@@ -164,7 +156,7 @@ export function DefaultDomainFields({
 	return (
 		<>
 			<FormField id="domain" label="Domain">
-				<select
+				<NativeSelect
 					id="domain"
 					value={value.domain}
 					onChange={(e) =>
@@ -173,18 +165,18 @@ export function DefaultDomainFields({
 							host_prefix: prefixFor(e.target.value, fleetDefault),
 						})
 					}
-					className={SELECT_CLASS}
+					className="w-full"
 				>
 					{available.map((zone) => (
-						<option
+						<NativeSelectOption
 							key={zone.domain}
 							value={zone.domain}
 							disabled={zone.status !== ACTIVE}
 						>
 							{domainLabel(zone)}
-						</option>
+						</NativeSelectOption>
 					))}
-				</select>
+				</NativeSelect>
 			</FormField>
 			<PrefixField
 				value={value.host_prefix}

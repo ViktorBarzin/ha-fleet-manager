@@ -1,6 +1,6 @@
 /** A Site's Stage: a badge for the Fleet list, a timeline for its page. Client-safe. */
 
-import { cn } from "@viktorbarzin/ui";
+import { cn, Progress } from "@viktorbarzin/ui";
 import type { InstallProgress } from "#/lib/progress";
 import type { Stage, StageState } from "#/lib/stages";
 import { StatusBadge, When } from "./fleet";
@@ -164,22 +164,16 @@ export function InstallBar({ progress }: { progress: InstallProgress }) {
 					{progress.minutesLeft === 1 ? "minute" : "minutes"} left
 				</span>
 			</div>
-			<div
-				className="h-2.5 w-full overflow-hidden rounded-full bg-muted"
-				role="progressbar"
+			<Progress
+				value={progress.percent}
 				aria-label="Install progress"
-				aria-valuemin={0}
-				aria-valuemax={100}
-				aria-valuenow={progress.percent}
-			>
-				<div
-					className={cn(
-						"h-full rounded-full transition-[width] duration-700",
-						progress.estimated ? "animate-pulse bg-busy/60" : "bg-busy",
-					)}
-					style={{ width: `${Math.max(progress.percent, 2)}%` }}
-				/>
-			</div>
+				className={cn(
+					"**:data-[slot=progress-track]:h-2.5 **:data-[slot=progress-indicator]:min-w-[2%] **:data-[slot=progress-indicator]:rounded-full **:data-[slot=progress-indicator]:duration-700",
+					progress.estimated
+						? "**:data-[slot=progress-indicator]:animate-pulse **:data-[slot=progress-indicator]:bg-busy/60"
+						: "**:data-[slot=progress-indicator]:bg-busy",
+				)}
+			/>
 			<span
 				className="text-xs text-muted-foreground"
 				data-testid="install-note"

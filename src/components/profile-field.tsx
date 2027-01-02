@@ -2,7 +2,7 @@
  * The Profile dropdown: the profiles the fleet repo has, never free text,
  * so a typo cannot reach the CLI. Client safe.
  */
-import { SELECT_CLASS } from "#/components/domain-picker";
+import { NativeSelect, NativeSelectOption } from "@viktorbarzin/ui";
 import { FormField } from "#/components/fleet";
 import { notLoadedMessage, type ProfileList } from "#/lib/profiles";
 
@@ -27,21 +27,23 @@ export function ProfileField({
 			hint="The kind of hardware: a file under profiles/ in the fleet repo."
 			error={error ?? failed}
 		>
-			<select
+			<NativeSelect
 				id="profile"
 				value={value}
 				onChange={(e) => onChange(e.target.value)}
 				disabled={profiles.length === 0}
 				aria-invalid={Boolean(error ?? failed)}
-				className={SELECT_CLASS}
+				className="w-full"
 			>
-				{list === undefined ? <option value="">Loading the list</option> : null}
+				{list === undefined ? (
+					<NativeSelectOption value="">Loading the list</NativeSelectOption>
+				) : null}
 				{profiles.map((profile) => (
-					<option key={profile} value={profile}>
+					<NativeSelectOption key={profile} value={profile}>
 						{profile}
-					</option>
+					</NativeSelectOption>
 				))}
-			</select>
+			</NativeSelect>
 		</FormField>
 	);
 }
