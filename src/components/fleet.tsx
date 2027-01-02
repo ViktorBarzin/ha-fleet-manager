@@ -113,9 +113,7 @@ export function Section({
 	return (
 		<Card>
 			<CardHeader>
-				<CardTitle>
-					<h2>{title}</h2>
-				</CardTitle>
+				<CardTitle>{title}</CardTitle>
 				{actions ? <CardAction>{actions}</CardAction> : null}
 			</CardHeader>
 			<CardContent className="flex flex-col gap-3">{children}</CardContent>

@@ -385,9 +385,8 @@ function Card({
 	return (
 		<LibraryCard className="max-w-2xl">
 			<CardHeader>
-				<CardTitle>
-					<h3>{title}</h3>
-				</CardTitle>
+				{/* A step under the page's own h2 "USB stick". */}
+				<CardTitle aria-level={3}>{title}</CardTitle>
 			</CardHeader>
 			<CardContent className="flex flex-col gap-3">{children}</CardContent>
 			{actions || aside ? (
